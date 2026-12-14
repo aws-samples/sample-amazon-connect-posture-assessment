@@ -101,6 +101,19 @@ class TestTdgNumbers:
         assert [n["PhoneNumber"] for n in listing.numbers] == ["+12065550100"]
         assert "traffic distribution group" in listing.limitations[0]
 
+    def test_page_cap_raises_instead_of_truncating(self, monkeypatch):
+        import amazon_connect_assessment.phone_numbers as pn
+
+        monkeypatch.setattr(pn, "_MAX_PAGES", 3)
+        factory = MagicMock()
+        counter = iter(range(100))
+        factory.call_api_with_resilience.side_effect = lambda *a, **k: {
+            "ListPhoneNumbersSummaryList": [],
+            "NextToken": f"t{next(counter)}",
+        }
+        with pytest.raises(ValueError, match="still paginating"):
+            list_instance_phone_numbers(factory, IID, ARN)
+
     def test_instance_listing_failure_propagates(self):
         factory = _factory([], fail={("list_phone_numbers_v2", ARN): RuntimeError("boom")})
         with pytest.raises(RuntimeError):
@@ -196,7 +209,7 @@ class TestCountryDistribution:
         factory = _factory(
             [_number("+12065550100")],
             tdgs=[{"Id": "tdg-1", "Arn": TDG_ARN}],
-            tdg_numbers={TDG_ARN: [_number("+442071234567", TDG_ARN, "GB")]},
+            tdg_numbers={TDG_ARN: [_number("+442079460000", TDG_ARN, "GB")]},
         )
         finding = self._run(factory)
         assert finding.status == CheckStatus.PASS
@@ -209,6 +222,13 @@ class TestCountryDistribution:
 
     def test_no_numbers_is_not_applicable(self):
         assert self._run(_factory([])).status == CheckStatus.NOT_APPLICABLE
+
+    def test_no_numbers_with_tdg_gap_says_the_listing_was_incomplete(self):
+        factory = _factory([], fail={"list_traffic_distribution_groups": _denied()})
+        finding = self._run(factory)
+        assert finding.status == CheckStatus.NOT_APPLICABLE
+        assert "incomplete" in finding.description
+        assert "No phone numbers are claimed" not in finding.description
 
 
 # --- 3 and 4. Wording ---------------------------------------------------------------

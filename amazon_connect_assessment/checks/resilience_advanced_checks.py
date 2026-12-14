@@ -1653,9 +1653,15 @@ class CarrierDiversityCheck(BaseCheck):
         }
 
         if not numbers:
+            reason = f"No phone numbers are claimed to {instance.display_name}."
+            if listing.limitations:
+                reason = (
+                    f"No phone numbers were found for {instance.display_name}, but the "
+                    f"listing was incomplete: {'; '.join(listing.limitations)}."
+                )
             return self.not_applicable(
                 context,
-                reason=f"No phone numbers are claimed to {instance.display_name}.",
+                reason=reason,
                 evidence=evidence,
             )
 

@@ -42,6 +42,8 @@ def _pages(factory, operation: str, list_key: str, **kwargs) -> List[Dict[str, A
         if token in seen:
             raise ValueError(f"{operation} returned a repeated NextToken")
         seen.add(token)
+    else:
+        raise ValueError(f"{operation} still paginating after {_MAX_PAGES} pages")
     return items
 
 
