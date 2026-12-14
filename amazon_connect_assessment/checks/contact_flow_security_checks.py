@@ -200,9 +200,11 @@ class DynamicPromptInjectionCheck(BaseCheck):
             pillar=Pillar.SECURITY,
             severity=Severity.MEDIUM,
             description=(
-                "Reviews reachable prompts that combine dynamic references with SSML or "
-                "an agent/other-audience flow type. Results are review candidates, not "
-                "confirmed injection findings."
+                "Finds prompts that speak or display text built from a value the flow does "
+                "not fix in advance, such as a contact attribute filled from caller input, a "
+                "bot slot, or a Lambda result. If a caller can influence that value, they may "
+                "be able to change what the IVR says or what an agent is told. Results are "
+                "review candidates, not confirmed injection findings."
             ),
         )
 
@@ -351,6 +353,14 @@ class DynamicPromptInjectionCheck(BaseCheck):
                 description=(
                     f"**{len(actionable_candidates)} reachable prompt(s) need review for "
                     f"dynamic-content safety.**{analysis_note}\n\n"
+                    "**What this means:** each prompt below builds its text from a value "
+                    "inserted at run time (for example `Thanks, $.Attributes.callerName`). If "
+                    "that value can come from the caller — a name captured by a bot, digits "
+                    "they typed, or data a Lambda looked up from their input — the caller may "
+                    "be able to change what the prompt says. In SSML prompts that can mean "
+                    "inserting speech markup; in prompts played to an agent (whisper flows), it "
+                    "can mean planting misleading instructions. Values Connect fixes, such as "
+                    "the queue name or system time, are not a concern.\n\n"
                     "A security issue requires all of these conditions: the referenced source "
                     "allows arbitrary text, the value reaches the prompt without the required "
                     "escaping, and the prompt reaches another person or an invalid value follows "
@@ -629,11 +639,12 @@ class SensitiveDataInAttributesCheck(BaseCheck):
             check_id="sec-sensitive-data-001",
             name="Sensitive Data in Contact Attributes",
             pillar=Pillar.SECURITY,
-            severity=Severity.HIGH,
+            severity=Severity.MEDIUM,
             description=(
-                "Detects contact flows that store potentially sensitive data "
-                "(PII, credentials) in contact attributes, which are visible "
-                "in CTRs, logs, and reporting."
+                "Detects contact flows that store data under names that look like PII "
+                "or credentials in contact attributes. Attributes can propagate to "
+                "contact records, the agent workspace, and flow logs; whether they are "
+                "exposed depends on the access controls configured for each."
             ),
         )
 
@@ -693,19 +704,27 @@ class SensitiveDataInAttributesCheck(BaseCheck):
                     "watches for keys like `ssn`, `dob`, `creditcard`, "
                     "`cvv`, `pin`, `password`, `accountnumber`, "
                     "`bankaccount`, `taxid`, `passportnumber` (full list in "
-                    "the source). If a Connect flow writes those names into "
-                    "contact attributes, the values end up in three places "
-                    "you probably don't want them:\n\n"
-                    "1. **Contact Trace Records (CTRs)** — attributes are "
-                    "part of the CTR JSON exported to your Kinesis or S3 "
-                    "stream after every contact. Anyone with read on that "
-                    "bucket sees the raw value.\n"
-                    "2. **Agent workspace** — supervisors and agents with "
-                    "'View contact record' permission can see attributes "
-                    "on a completed contact.\n"
-                    "3. **Flow logs / CloudWatch** — if flow logging is "
-                    "enabled, every attribute change writes a log line "
-                    "containing the value.\n\n"
+                    "the source). Storing a value in a contact attribute does "
+                    "not expose it by itself, but attributes travel to three "
+                    "places, and each needs its own control:\n\n"
+                    "1. **Contact records (CTRs)** — attributes are part of "
+                    "the contact record, including any Kinesis or S3 export. "
+                    "Access is governed by IAM and key policies on that "
+                    "destination. Contact Lens redaction applies to "
+                    "transcripts and recordings, not to attribute values.\n"
+                    "2. **Contact search and the agent workspace** — viewing "
+                    "attributes requires the **Contact attributes** "
+                    "security-profile permission, alongside **Contact "
+                    "search** or **View my contacts**; **Restrict contact "
+                    "access** narrows this by hierarchy.\n"
+                    "3. **Flow logs / CloudWatch** — when flow logging is on, "
+                    "attribute changes are logged. Turn logging off around "
+                    "sensitive blocks with **Set logging behavior**, and "
+                    "limit who can read the log group.\n\n"
+                    "If those controls are already in place for every "
+                    "flagged attribute, record that and close the review. "
+                    "Otherwise, the most robust fix is to avoid storing the "
+                    "raw value at all:\n\n"
                     "**What the check flagged:**\n\n"
                     f"{chr(10).join(flow_lines)}{more_note}\n\n"
                     "**Fix (per attribute):** keep the *reference*, drop "

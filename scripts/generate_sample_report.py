@@ -256,14 +256,25 @@ def _selected_execution_plan() -> tuple[list[AtomicControl], dict[str, BaseCheck
     }
 
 
-def _status_for(rng: random.Random, outcome_index: int) -> CheckStatus:
-    """Pick a deterministic status while guaranteeing every status is represented."""
+def _status_for(
+    rng: random.Random, outcome_index: int, disposition: FindingDisposition
+) -> CheckStatus:
+    """Pick a deterministic status while guaranteeing every status is represented.
+
+    Informational controls never emit FAIL in real runs (they record context,
+    not defects), so the sample never shows one failing: a reader judging the
+    tool from the sample would otherwise see failures it cannot produce.
+    """
     required_statuses = tuple(CheckStatus)
     if outcome_index < len(required_statuses):
-        return required_statuses[outcome_index]
-    statuses = [status for status, _ in STATUS_WEIGHTS]
-    weights = [weight for _, weight in STATUS_WEIGHTS]
-    return rng.choices(statuses, weights=weights, k=1)[0]
+        status = required_statuses[outcome_index]
+    else:
+        statuses = [status for status, _ in STATUS_WEIGHTS]
+        weights = [weight for _, weight in STATUS_WEIGHTS]
+        status = rng.choices(statuses, weights=weights, k=1)[0]
+    if disposition is FindingDisposition.INFORMATIONAL and status is CheckStatus.FAIL:
+        return CheckStatus.PASS
+    return status
 
 
 def _describe(control: AtomicControl, check: BaseCheck, status: CheckStatus) -> str:
@@ -339,6 +350,8 @@ class _SampleConnect:
         iid = self.instance.instance_id
         if operation == "list_phone_numbers_v2":
             return {"ListPhoneNumbersSummaryList": self.numbers}
+        if operation == "list_traffic_distribution_groups":
+            return {"TrafficDistributionGroupSummaryList": []}
         if operation == "list_flow_associations":
             pairs = {
                 "VOICE_PHONE_NUMBER": [(n["PhoneNumberArn"], n["flow_id"]) for n in self.numbers],
@@ -498,7 +511,7 @@ def build_sample_result(seed: int) -> AssessmentResult:
                 finding = journey_by_instance_and_id[(instance.instance_id, control.control_id)]
             else:
                 check = base_checks[control.control_id]
-                status = _status_for(rng, len(findings))
+                status = _status_for(rng, len(findings), control.disposition)
                 finding = Finding(
                     check_id=control.control_id,
                     check_name=control.name,

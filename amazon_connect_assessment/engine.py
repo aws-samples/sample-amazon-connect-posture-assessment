@@ -1503,41 +1503,28 @@ class AssessmentEngine:
 
     def _list_phone_numbers_for_instance(self, instance: ConnectInstance) -> List[Dict[str, Any]]:
         """
-        Paginate ``connect:ListPhoneNumbersV2`` for one instance and
-        return every claimed number (raw API dicts).
+        Every number claimed to the instance or to one of its traffic
+        distribution groups (raw ``ListPhoneNumbersV2`` dicts).
 
-        Raises :class:`_AccessDeniedListingPhoneNumbers` if the API
-        rejects the request as unauthorized so the caller can bucket it
-        into a specific empty-state reason. Any other exception
-        propagates.
+        Raises :class:`_AccessDeniedListingPhoneNumbers` if listing the
+        instance's own numbers is denied, so the caller can bucket it into a
+        specific empty-state reason. Any other exception propagates. TDG
+        listing gaps are logged and do not discard the instance's numbers.
         """
+        from .phone_numbers import list_instance_phone_numbers
+
         factory = self.aws_client_factory
-        all_numbers: List[Dict[str, Any]] = []
-        next_token: Optional[str] = None
-        for _ in range(20):  # Bounded page pull — 20 * 100 = 2000 numbers
-            kwargs: Dict[str, Any] = {
-                "TargetArn": instance.instance_arn,
-                "MaxResults": 100,
-            }
-            if next_token:
-                kwargs["NextToken"] = next_token
-            try:
-                resp = factory.call_api_with_resilience(
-                    factory.get_connect_client(),
-                    "list_phone_numbers_v2",
-                    "connect",
-                    **kwargs,
-                )
-            except Exception as e:  # noqa: BLE001
-                if factory.is_access_denied(e):
-                    raise _AccessDeniedListingPhoneNumbers() from e
-                raise
-            batch = resp.get("ListPhoneNumbersSummaryList") or []
-            all_numbers.extend(batch)
-            next_token = resp.get("NextToken")
-            if not next_token:
-                break
-        return all_numbers
+        try:
+            listing = list_instance_phone_numbers(
+                factory, instance.instance_id, instance.instance_arn
+            )
+        except Exception as e:  # noqa: BLE001
+            if factory.is_access_denied(e):
+                raise _AccessDeniedListingPhoneNumbers() from e
+            raise
+        for limitation in listing.limitations:
+            self.logger.warning("Journey map, %s: %s", instance.display_name, limitation)
+        return listing.numbers
 
     def _list_flow_associations_for_instance(self, instance: ConnectInstance) -> Dict[str, str]:
         """
@@ -1622,17 +1609,19 @@ class AssessmentEngine:
             return {
                 "reason": "numbers_do_not_target_flows",
                 "message": (
-                    f"Every phone number the tool found "
-                    f"({numbers_bound_to_non_flow} total) is pointed "
-                    "somewhere other than a contact flow — a queue, "
-                    "an agent, or unassigned. The Journey Map only "
-                    "renders flows, so there's nothing to draw."
+                    f"None of the {numbers_bound_to_non_flow} phone number(s) the tool "
+                    "found has a voice flow association reported by "
+                    "connect:ListFlowAssociations, so there is no flow to draw. Usually "
+                    "the numbers point at a queue or agent, or are unassigned."
                 ),
                 "hint": (
-                    "In the Connect console, edit each inbound number "
-                    "you want visualized (Channels -> Phone numbers) "
-                    "and change 'Contact flow / IVR' to the flow the "
-                    "caller should land in."
+                    "If your numbers are assigned to flows in the console, compare "
+                    "`aws connect list-phone-numbers-v2 --target-arn <instance-arn>` "
+                    "with `aws connect list-flow-associations --instance-id <id> "
+                    "--resource-type VOICE_PHONE_NUMBER`: each association's ResourceId "
+                    "should match a PhoneNumberArn. Numbers claimed to a traffic "
+                    "distribution group are included when "
+                    "connect:ListTrafficDistributionGroups is allowed."
                 ),
             }
         # Numbers exist and target flows, but every render was skipped

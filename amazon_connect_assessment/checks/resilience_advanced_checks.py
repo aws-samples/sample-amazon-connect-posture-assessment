@@ -1607,75 +1607,77 @@ class CloudWatchAlarmMonitoringCheck(BaseCheck):
 
 
 class CarrierDiversityCheck(BaseCheck):
-    """Assess phone number geographic / carrier diversity (Req 19)."""
+    """Inventory where the instance's phone numbers are claimed (Req 19).
+
+    Informational context only. It counts countries, not carriers, and does
+    not judge resilience: Amazon Connect already runs across multiple
+    Availability Zones within a Region, and whether to add Region-level
+    failover (Traffic Distribution Groups, Global Resiliency) is a separate
+    decision covered by the ``res-acgr-*`` controls.
+    """
 
     def __init__(self):
         super().__init__(
             check_id="res-carrier-diversity-001",
-            name="Phone Number Carrier Diversity",
+            name="Phone Number Country Distribution",
             pillar=Pillar.RESILIENCE,
-            severity=Severity.MEDIUM,
+            severity=Severity.LOW,
             description=(
-                "Checks phone number distribution by country; flags "
-                "single-country deployments without a traffic distribution group."
+                "Inventories the countries the instance's phone numbers are claimed in, "
+                "including numbers on traffic distribution groups. Context only: a "
+                "single-country deployment is normal for a domestic contact center, and "
+                "this record does not assess carriers or Region-level failover."
             ),
         )
 
     def execute(self, context: CheckContext):
+        from ..phone_numbers import list_instance_phone_numbers
+
         instance = context.instance
         factory = context.aws_client_factory
 
         try:
-            resp = factory.call_api_with_resilience(
-                factory.get_connect_client(),
-                "list_phone_numbers_v2",
-                "connect",
-                TargetArn=instance.instance_arn,
-                MaxResults=50,
+            listing = list_instance_phone_numbers(
+                factory, instance.instance_id, instance.instance_arn
             )
         except Exception as e:
             if factory.is_access_denied(e):
                 return self.skipped_for_access_denied(context, "connect:ListPhoneNumbersV2")
-            # Fallback: API may not exist pre-2022; treat as no numbers.
-            resp = {"ListPhoneNumbersSummaryList": []}
+            # An API failure is not "no numbers": let the engine record ERROR.
+            raise
+        numbers = listing.numbers
+        evidence: dict = {
+            "phone_number_count": len(numbers),
+            "traffic_distribution_groups": listing.tdg_count,
+            "listing_limitations": listing.limitations,
+        }
 
-        numbers = resp.get("ListPhoneNumbersSummaryList", []) or []
         if not numbers:
-            return self.create_finding(
-                status=CheckStatus.PASS,
-                resource_id=instance.instance_id,
-                resource_type="ConnectInstance",
-                description="No phone numbers claimed; carrier diversity N/A.",
-                evidence={"phone_number_count": 0},
+            return self.not_applicable(
+                context,
+                reason=f"No phone numbers are claimed to {instance.display_name}.",
+                evidence=evidence,
             )
 
-        # Count by country code.
         country_counts: dict = {}
         for num in numbers:
-            cc = num.get("PhoneNumberCountryCode", "UNKNOWN")
+            cc = num.get("PhoneNumberCountryCode") or "UNKNOWN"
             country_counts[cc] = country_counts.get(cc, 0) + 1
-
-        evidence = {
-            "phone_number_count": len(numbers),
-            "country_distribution": country_counts,
-        }
+        evidence["country_distribution"] = dict(sorted(country_counts.items()))
 
         if len(country_counts) == 1:
             only_country = next(iter(country_counts))
             return self.not_applicable(
                 context,
                 reason=(
-                    f"All {len(numbers)} phone number(s) on "
-                    f"{instance.display_name} are claimed in a single country "
-                    f"({only_country}). This is the expected shape for a "
-                    "domestic-only operation, so there is nothing to fix by "
-                    "default.\n\n"
-                    "Additional country numbers are relevant only when the "
-                    "business directly serves callers in those countries. "
-                    "Region-level failover is a separate concern addressed by "
-                    "Traffic Distribution Groups and Amazon Connect Global "
-                    "Resiliency (`res-acgr-*`); adding countries does not prove "
-                    "regional resilience."
+                    f"All {len(numbers)} phone number(s) on {instance.display_name} are "
+                    f"claimed in a single country ({only_country}). This is the expected "
+                    "shape for a domestic contact center, so there is nothing to change.\n\n"
+                    "Numbers in other countries matter only when the business serves callers "
+                    "there. Amazon Connect already runs across multiple Availability Zones "
+                    "within a Region; Region-level failover with Amazon Connect Global "
+                    "Resiliency is a separate design choice covered by the `res-acgr-*` "
+                    "controls, and is not implied here."
                 ),
                 evidence=evidence,
             )
@@ -1685,11 +1687,8 @@ class CarrierDiversityCheck(BaseCheck):
             resource_id=instance.instance_id,
             resource_type="ConnectInstance",
             description=(
-                f"Phone numbers on {instance.display_name} span "
-                f"{len(country_counts)} countries "
-                f"({', '.join(sorted(country_counts))}). This provides local "
-                "number presence where those countries are intentionally served; "
-                "it does not by itself establish regional failover."
+                f"Phone numbers on {instance.display_name} are claimed in "
+                f"{len(country_counts)} countries ({', '.join(sorted(country_counts))})."
             ),
             evidence=evidence,
         )

@@ -170,6 +170,8 @@ def _factory(
             }
         if op == "list_flow_associations":
             return {"FlowAssociationSummaryList": associations.get(kwargs["ResourceType"], [])}
+        if op == "list_traffic_distribution_groups":
+            return {"TrafficDistributionGroupSummaryList": []}
         if op == "search_email_addresses":
             return {
                 "EmailAddresses": [
