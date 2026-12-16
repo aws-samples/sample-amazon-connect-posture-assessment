@@ -48,46 +48,23 @@ from .base import BaseCheck, CheckContext, _error_code
 
 _PARSER = ContactFlowParser()
 
-# Bounded page pull, mirroring engine.py's _list_phone_numbers_for_instance:
-# 20 pages * 100 per page = 2000 numbers, comfortably above any single
-# instance's or TDG's real phone number count while still bounding worst
-# case API calls.
-_MAX_PHONE_NUMBER_PAGES = 20
-_PHONE_NUMBER_PAGE_SIZE = 100
-
 
 def _list_all_phone_numbers(factory, target_arn: str) -> List[Dict[str, Any]]:
     """
-    Paginate ``connect:ListPhoneNumbersV2`` for a single TargetArn (an
-    instance ARN or a traffic distribution group ARN) and return every
-    claimed number.
-
-    A single unpaginated call with ``MaxResults=50`` silently truncates
-    deployments with more than 50 numbers bound to a given target,
-    undercounting (or in the worst case, zeroing out) the "numbers on
-    this TDG" evidence used by ACGRPhoneNumberBindingCheck. Raises on
-    error so callers can distinguish AccessDenied from "no numbers".
+    Every number claimed to one TargetArn (an instance or a traffic
+    distribution group), via the shared bounded pager. Raises on error,
+    including when the page bound is exhausted, so a large TDG is never
+    silently undercounted and callers can tell AccessDenied from "no numbers".
     """
-    all_numbers: List[Dict[str, Any]] = []
-    next_token: Optional[str] = None
-    for _ in range(_MAX_PHONE_NUMBER_PAGES):
-        kwargs: Dict[str, Any] = {
-            "TargetArn": target_arn,
-            "MaxResults": _PHONE_NUMBER_PAGE_SIZE,
-        }
-        if next_token:
-            kwargs["NextToken"] = next_token
-        resp = factory.call_api_with_resilience(
-            factory.get_connect_client(),
-            "list_phone_numbers_v2",
-            "connect",
-            **kwargs,
-        )
-        all_numbers.extend(resp.get("ListPhoneNumbersSummaryList") or [])
-        next_token = resp.get("NextToken")
-        if not next_token:
-            break
-    return all_numbers
+    from ..phone_numbers import _pages
+
+    return _pages(
+        factory,
+        "list_phone_numbers_v2",
+        "ListPhoneNumbersSummaryList",
+        TargetArn=target_arn,
+        MaxResults=1000,
+    )
 
 
 # Required instance-level voice metrics for this alarm-coverage control.
@@ -1258,7 +1235,8 @@ class ACGRPhoneNumberBindingCheck(BaseCheck):
         except Exception as e:
             if factory.is_access_denied(e):
                 return self.skipped_for_access_denied(context, "connect:ListPhoneNumbersV2")
-            instance_numbers = []
+            # An unknown count must not read as "no numbers on the instance".
+            raise
 
         tdg_number_counts: Dict[str, int] = {}
         tdgs_denied = False
@@ -1273,7 +1251,8 @@ class ACGRPhoneNumberBindingCheck(BaseCheck):
                 if factory.is_access_denied(e):
                     tdgs_denied = True
                     break
-                tdg_number_counts[tdg_name] = 0
+                # Zero would report a TDG with numbers as empty.
+                raise
 
         if tdgs_denied and not tdg_number_counts:
             return self.skipped_for_access_denied(context, "connect:ListPhoneNumbersV2")
@@ -1607,75 +1586,92 @@ class CloudWatchAlarmMonitoringCheck(BaseCheck):
 
 
 class CarrierDiversityCheck(BaseCheck):
-    """Assess phone number geographic / carrier diversity (Req 19)."""
+    """Inventory where the instance's phone numbers are claimed (Req 19).
+
+    Informational context only. It counts countries, not carriers, and does
+    not judge resilience: Amazon Connect already runs across multiple
+    Availability Zones within a Region, and whether to add Region-level
+    failover (Traffic Distribution Groups, Global Resiliency) is a separate
+    decision covered by the ``res-acgr-*`` controls.
+    """
 
     def __init__(self):
         super().__init__(
             check_id="res-carrier-diversity-001",
-            name="Phone Number Carrier Diversity",
+            name="Phone Number Country Distribution",
             pillar=Pillar.RESILIENCE,
-            severity=Severity.MEDIUM,
+            severity=Severity.LOW,
             description=(
-                "Checks phone number distribution by country; flags "
-                "single-country deployments without a traffic distribution group."
+                "Inventories the countries the instance's phone numbers are claimed in, "
+                "including numbers on traffic distribution groups. Context only: a "
+                "single-country deployment is normal for a domestic contact center, and "
+                "this record does not assess carriers or Region-level failover."
             ),
         )
 
     def execute(self, context: CheckContext):
+        from ..phone_numbers import list_instance_phone_numbers
+
         instance = context.instance
         factory = context.aws_client_factory
 
         try:
-            resp = factory.call_api_with_resilience(
-                factory.get_connect_client(),
-                "list_phone_numbers_v2",
-                "connect",
-                TargetArn=instance.instance_arn,
-                MaxResults=50,
+            listing = list_instance_phone_numbers(
+                factory, instance.instance_id, instance.instance_arn
             )
         except Exception as e:
             if factory.is_access_denied(e):
                 return self.skipped_for_access_denied(context, "connect:ListPhoneNumbersV2")
-            # Fallback: API may not exist pre-2022; treat as no numbers.
-            resp = {"ListPhoneNumbersSummaryList": []}
+            # An API failure is not "no numbers": let the engine record ERROR.
+            raise
+        numbers = listing.numbers
+        evidence: dict = {
+            "phone_number_count": len(numbers),
+            "traffic_distribution_groups": (
+                "unknown" if listing.tdgs_unknown else listing.tdg_count
+            ),
+            "listing_complete": listing.complete,
+            "listing_limitations": listing.limitations,
+        }
+        # Never present a partial inventory as complete (phone_numbers rule).
+        gap_note = (
+            ""
+            if listing.complete
+            else (f"\n\nThis inventory may be incomplete: {'; '.join(listing.limitations)}.")
+        )
 
-        numbers = resp.get("ListPhoneNumbersSummaryList", []) or []
         if not numbers:
-            return self.create_finding(
-                status=CheckStatus.PASS,
-                resource_id=instance.instance_id,
-                resource_type="ConnectInstance",
-                description="No phone numbers claimed; carrier diversity N/A.",
-                evidence={"phone_number_count": 0},
+            reason = f"No phone numbers are claimed to {instance.display_name}."
+            if not listing.complete:
+                reason = (
+                    f"No phone numbers were found for {instance.display_name}, but the "
+                    f"listing was incomplete: {'; '.join(listing.limitations)}."
+                )
+            return self.not_applicable(
+                context,
+                reason=reason,
+                evidence=evidence,
             )
 
-        # Count by country code.
         country_counts: dict = {}
         for num in numbers:
-            cc = num.get("PhoneNumberCountryCode", "UNKNOWN")
+            cc = num.get("PhoneNumberCountryCode") or "UNKNOWN"
             country_counts[cc] = country_counts.get(cc, 0) + 1
-
-        evidence = {
-            "phone_number_count": len(numbers),
-            "country_distribution": country_counts,
-        }
+        evidence["country_distribution"] = dict(sorted(country_counts.items()))
 
         if len(country_counts) == 1:
             only_country = next(iter(country_counts))
             return self.not_applicable(
                 context,
                 reason=(
-                    f"All {len(numbers)} phone number(s) on "
-                    f"{instance.display_name} are claimed in a single country "
-                    f"({only_country}). This is the expected shape for a "
-                    "domestic-only operation, so there is nothing to fix by "
-                    "default.\n\n"
-                    "Additional country numbers are relevant only when the "
-                    "business directly serves callers in those countries. "
-                    "Region-level failover is a separate concern addressed by "
-                    "Traffic Distribution Groups and Amazon Connect Global "
-                    "Resiliency (`res-acgr-*`); adding countries does not prove "
-                    "regional resilience."
+                    f"All {len(numbers)} phone number(s) on {instance.display_name} are "
+                    f"claimed in a single country ({only_country}). This is the expected "
+                    "shape for a domestic contact center, so there is nothing to change.\n\n"
+                    "Numbers in other countries matter only when the business serves callers "
+                    "there. Amazon Connect already runs across multiple Availability Zones "
+                    "within a Region; Region-level failover with Amazon Connect Global "
+                    "Resiliency is a separate design choice covered by the `res-acgr-*` "
+                    "controls, and is not implied here." + gap_note
                 ),
                 evidence=evidence,
             )
@@ -1685,11 +1681,8 @@ class CarrierDiversityCheck(BaseCheck):
             resource_id=instance.instance_id,
             resource_type="ConnectInstance",
             description=(
-                f"Phone numbers on {instance.display_name} span "
-                f"{len(country_counts)} countries "
-                f"({', '.join(sorted(country_counts))}). This provides local "
-                "number presence where those countries are intentionally served; "
-                "it does not by itself establish regional failover."
+                f"Phone numbers on {instance.display_name} are claimed in "
+                f"{len(country_counts)} countries ({', '.join(sorted(country_counts))})." + gap_note
             ),
             evidence=evidence,
         )

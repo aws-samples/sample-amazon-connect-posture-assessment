@@ -117,6 +117,8 @@ def _engine_with_phone_number(target_flow_id: str = "flow-A") -> AssessmentEngin
                 ],
                 "NextToken": None,
             }
+        if operation_name == "list_traffic_distribution_groups":
+            return {"TrafficDistributionGroupSummaryList": []}
         raise AssertionError(f"unexpected operation: {operation_name}")
 
     factory = MagicMock()

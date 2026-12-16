@@ -1064,7 +1064,7 @@ class TestCarrierDiversityCheck:
 
         # Assert
         assert finding.status == CheckStatus.NOT_APPLICABLE
-        assert "nothing to fix" in finding.description
+        assert "nothing to change" in finding.description
         assert "Global Resiliency" in finding.description
 
     def test_multi_country_passes(self, make_check_context, mock_aws_client_factory):
@@ -1078,13 +1078,13 @@ class TestCarrierDiversityCheck:
         finding = CarrierDiversityCheck().execute(make_check_context())
         assert finding.status == CheckStatus.PASS
 
-    def test_no_numbers_passes(self, make_check_context, mock_aws_client_factory):
+    def test_no_numbers_is_not_applicable(self, make_check_context, mock_aws_client_factory):
         _wire(mock_aws_client_factory)
         mock_aws_client_factory.call_api_with_resilience.return_value = {
             "ListPhoneNumbersSummaryList": []
         }
         finding = CarrierDiversityCheck().execute(make_check_context())
-        assert finding.status == CheckStatus.PASS
+        assert finding.status == CheckStatus.NOT_APPLICABLE
 
 
 # ---------------------------------------------------------------------------

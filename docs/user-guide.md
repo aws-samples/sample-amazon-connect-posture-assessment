@@ -351,6 +351,14 @@ on any channel.
   Each association is resolved with `connect:ListFlowAssociations`, rather than
   assuming `ListPhoneNumbersV2.TargetArn` points at a flow, and is kept per
   channel, so a number with both a voice and an SMS flow gets two journeys.
+  Numbers claimed to one of the instance's traffic distribution groups are
+  listed too (`connect:ListTrafficDistributionGroups`, then
+  `ListPhoneNumbersV2` with the group as `TargetArn`). If a group exists but
+  its numbers cannot be listed, the voice and chat channels are marked
+  incomplete. If the groups themselves cannot be listed, the gap is recorded
+  and the missing permission reported, but channels are not marked incomplete,
+  since most instances have no group; an empty map then says the listing was
+  incomplete instead of saying no numbers are claimed.
   Web chat, tasks, and API-started contacts have no association to discover —
   `StartChatContact` takes the flow ID from the caller — so a contact flow
   that starts contacts on a channel without being reachable from that

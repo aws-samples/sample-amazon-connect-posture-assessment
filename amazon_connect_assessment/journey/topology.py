@@ -106,10 +106,19 @@ def discover_entry_points(
 
     # Phone numbers back voice, SMS and WhatsApp entries.
     try:
-        raw_numbers = _list_raw_phone_numbers(instance_arn, factory)
+        listing = _list_raw_phone_numbers(instance_id, instance_arn, factory)
+        raw_numbers = listing.numbers
     except Exception as e:  # noqa: BLE001
-        raw_numbers = []
+        listing, raw_numbers = None, []
         _gap("ListPhoneNumbersV2", "connect:ListPhoneNumbersV2", ("VOICE", "CHAT"), e)
+    if listing is not None:
+        # Shared rule (phone_numbers module): an unknown TDG set is recorded
+        # but does not mark coverage incomplete, since most instances have no
+        # TDG; a known TDG whose numbers could not be listed does.
+        found.limitations.extend(listing.limitations)
+        found.denied_permissions.extend(listing.denied_permissions)
+        if listing.known_gap:
+            found.incomplete_channels.update(("VOICE", "CHAT"))
     numbers_by_arn = {n["PhoneNumberArn"]: n for n in raw_numbers if n.get("PhoneNumberArn")}
 
     associations: Dict[str, Dict[str, str]] = {}
@@ -347,27 +356,16 @@ def _observed_entry_points(
     return observed
 
 
-def _list_raw_phone_numbers(instance_arn: str, factory: AWSClientFactory) -> List[Dict[str, Any]]:
-    """Paginate ListPhoneNumbersV2 for the instance. Errors propagate.
+def _list_raw_phone_numbers(instance_id: str, instance_arn: str, factory: AWSClientFactory):
+    """Numbers claimed to the instance or its TDGs, with any TDG listing gaps.
 
-    ``TargetArn`` on each number is the instance/TDG it is claimed to, never
-    its flow; the number -> flow mapping comes from ListFlowAssociations.
+    Errors listing the instance's own numbers propagate. ``TargetArn`` on each
+    number is the instance or TDG it is claimed to, never its flow; the
+    number -> flow mapping comes from ListFlowAssociations.
     """
-    client = factory.get_connect_client()
-    numbers: List[Dict[str, Any]] = []
-    next_token: Optional[str] = None
-    for _ in range(_FLOW_ASSOCIATION_MAX_PAGES * 20):
-        kwargs: Dict[str, Any] = {"TargetArn": instance_arn, "MaxResults": 50}
-        if next_token:
-            kwargs["NextToken"] = next_token
-        resp = factory.call_api_with_resilience(
-            client, "list_phone_numbers_v2", "connect", **kwargs
-        )
-        numbers.extend(resp.get("ListPhoneNumbersSummaryList") or [])
-        next_token = resp.get("NextToken")
-        if not next_token:
-            break
-    return numbers
+    from ..phone_numbers import list_instance_phone_numbers
+
+    return list_instance_phone_numbers(factory, instance_id, instance_arn)
 
 
 def _list_email_addresses(instance_id: str, factory: AWSClientFactory) -> Dict[str, Dict[str, Any]]:

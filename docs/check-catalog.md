@@ -61,7 +61,9 @@ Each outcome carries the catalog's pillar, disposition, and methodology.
 Severity is the effective severity: the catalog default, or a configured
 BaseCheck override. The three `res-quota-*` controls escalate severity with
 measured utilization or growth and can emit a severity above their default (up
-to Critical). The methodology fields are:
+to Critical). `sec-sensitive-data-001` defaults to Medium and is emitted as High
+when a flagged attribute name is a credential or card sensitive authentication
+data (`cvv`, `pin`, `password`), which must not be stored at all. The methodology fields are:
 
 - **reason**: why the question is assessed;
 - **evidence source**: the API, configuration, or path evidence inspected;
@@ -98,7 +100,7 @@ validation. A `Pass` on an informational record means inventory completed.
 | `sec-prompt-inject-001` | Potential Unsafe Dynamic Content in Prompts | Medium | Manual Review | BaseCheck |
 | `sec-lambda-validation-001` | Lambda Branch Default Fallback Review | Medium | Manual Review | BaseCheck |
 | `sec-toll-fraud-001` | External Transfer Toll Fraud Risk | Critical | Manual Review | BaseCheck |
-| `sec-sensitive-data-001` | Sensitive Data in Contact Attributes | High | Manual Review | BaseCheck |
+| `sec-sensitive-data-001` | Sensitive Data in Contact Attributes | Medium | Manual Review | BaseCheck |
 | `sec-pii-prompts-001` | PII Exposure in Voice Prompts | High | Manual Review | BaseCheck |
 | `sec-excessive-agency-001` | Excessive Agency / Lambda Identity-Policy Scope | High | Control | BaseCheck |
 | `sec-flow-auth-001` | Contact Flow Authentication Pattern | Low | Manual Review | Journey |
@@ -188,7 +190,7 @@ which made a Connect-managed instance with no MFA anywhere read as reassurance.
 | `res-acgr-failover-test-001` | ACGR Failover Testing Evidence | High | Control | BaseCheck |
 | `res-acgr-numbers-001` | ACGR Phone Number Binding | High | Manual Review | BaseCheck |
 | `res-cloudwatch-001` | CloudWatch Alarm Coverage | High | Control | BaseCheck |
-| `res-carrier-diversity-001` | Phone Number Carrier Diversity | Medium | Informational | BaseCheck |
+| `res-carrier-diversity-001` | Phone Number Country Distribution | Low | Informational | BaseCheck |
 | `res-hardcoded-routing-001` | Hardcoded Routing Configuration | Low | Informational | BaseCheck |
 | `res-lambda-dependency-001` | Lambda Error Routing Completeness | Medium | Control | BaseCheck |
 | `res-acxd-error-routing-001` | Agentic CX Error and Idle-Timeout Routing | High | Control | BaseCheck |

@@ -94,7 +94,12 @@ APIs, so they add no Agentic CX service API round trips.
 **Caller Journey Mapping** adds work proportional to the number of phone
 numbers and the branching complexity of parsed flows. The pipeline:
 
-- calls `ListPhoneNumbersV2` with pagination;
+- lists each instance's phone numbers once per run, shared by the journey map,
+  journey findings, and the phone-number checks: `ListPhoneNumbersV2` for the
+  instance, `ListTrafficDistributionGroups`, then `ListPhoneNumbersV2` for each
+  traffic distribution group. Every listing is paginated with a fixed bound of
+  400 pages (up to 1,000 numbers per page); reaching the bound or a repeated
+  `NextToken` raises an error rather than returning a truncated list;
 - builds a super-graph from already parsed flows in memory; and
 - runs bounded iterative static enumeration from each phone-number entry point,
   with maximum depth 50, 200 paths per number, and 5,000 paths per instance.

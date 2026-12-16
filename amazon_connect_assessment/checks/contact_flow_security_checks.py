@@ -54,6 +54,22 @@ _SENSITIVE_ATTR_PATTERNS = (
     "passportnumber",
 )
 
+# Names that denote a credential or card sensitive authentication data, which
+# must not be retained at all (PCI DSS v4.0 3.3.1), whatever access controls
+# apply. Short tokens ("pin", "pwd") match whole words only, so "shipping" or
+# "mapping" do not escalate.
+_AUTH_SECRET_SUBSTRINGS = ("cvv", "cvc", "password", "passcode")
+_AUTH_SECRET_TOKENS = {"pin", "pwd"}
+
+
+def _is_auth_secret(name: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9]", "", name.lower())
+    if any(part in normalized for part in _AUTH_SECRET_SUBSTRINGS):
+        return True
+    words = re.split(r"[^A-Za-z0-9]+|(?<=[a-z])(?=[A-Z])", name)
+    return any(w.lower() in _AUTH_SECRET_TOKENS for w in words if w)
+
+
 # Transfer-to-phone-number action type variants.
 _PHONE_TRANSFER_TYPES = {
     "TransferContactToPhoneNumber",
@@ -200,9 +216,13 @@ class DynamicPromptInjectionCheck(BaseCheck):
             pillar=Pillar.SECURITY,
             severity=Severity.MEDIUM,
             description=(
-                "Reviews reachable prompts that combine dynamic references with SSML or "
-                "an agent/other-audience flow type. Results are review candidates, not "
-                "confirmed injection findings."
+                "Finds prompts that speak or display text built from a value the flow does "
+                "not fix in advance, such as a contact attribute filled from caller input, a "
+                "bot slot, or a Lambda result. If a caller can influence that value, they may "
+                "be able to change what the IVR says or what an agent is told. Only "
+                "reachable prompts that are SSML, or that run in an agent, whisper or other "
+                "non-caller flow, are flagged. Results are review candidates, not confirmed "
+                "injection findings."
             ),
         )
 
@@ -351,6 +371,14 @@ class DynamicPromptInjectionCheck(BaseCheck):
                 description=(
                     f"**{len(actionable_candidates)} reachable prompt(s) need review for "
                     f"dynamic-content safety.**{analysis_note}\n\n"
+                    "**What this means:** each prompt below builds its text from a value "
+                    "inserted at run time (for example `Thanks, $.Attributes.callerName`). If "
+                    "that value can come from the caller — a name captured by a bot, digits "
+                    "they typed, or data a Lambda looked up from their input — the caller may "
+                    "be able to change what the prompt says. In SSML prompts that can mean "
+                    "inserting speech markup; in prompts played to an agent (whisper flows), it "
+                    "can mean planting misleading instructions. Values Connect fixes, such as "
+                    "the queue name or system time, are not a concern.\n\n"
                     "A security issue requires all of these conditions: the referenced source "
                     "allows arbitrary text, the value reaches the prompt without the required "
                     "escaping, and the prompt reaches another person or an invalid value follows "
@@ -629,11 +657,12 @@ class SensitiveDataInAttributesCheck(BaseCheck):
             check_id="sec-sensitive-data-001",
             name="Sensitive Data in Contact Attributes",
             pillar=Pillar.SECURITY,
-            severity=Severity.HIGH,
+            severity=Severity.MEDIUM,
             description=(
-                "Detects contact flows that store potentially sensitive data "
-                "(PII, credentials) in contact attributes, which are visible "
-                "in CTRs, logs, and reporting."
+                "Detects contact flows that store data under names that look like PII "
+                "or credentials in contact attributes. Attributes can propagate to "
+                "contact records, the agent workspace, and flow logs; whether they are "
+                "exposed depends on the access controls configured for each."
             ),
         )
 
@@ -681,33 +710,67 @@ class SensitiveDataInAttributesCheck(BaseCheck):
                 else ""
             )
 
+            secrets = sorted(
+                {f["attribute_name"] for f in flagged if _is_auth_secret(f["attribute_name"])}
+            )
+            secret_note = (
+                (
+                    "**Credentials and card-authentication values must not be stored "
+                    f"at all** ({', '.join(f'`{n}`' for n in secrets)}). PCI DSS v4.0 "
+                    "Requirement 3.3.1 prohibits keeping sensitive authentication data, "
+                    "such as card verification codes and PINs, after authorization, "
+                    "even encrypted, and access controls do not change that. A password "
+                    "should never leave the step that verifies it. Remove these "
+                    "attributes; the controls below do not make them acceptable.\n\n"
+                )
+                if secrets
+                else ""
+            )
+
             return self.create_finding(
                 status=CheckStatus.FAIL,
+                # Escalated when a flagged name is a credential or SAD value.
+                severity=Severity.HIGH if secrets else Severity.MEDIUM,
                 resource_id=instance.instance_id,
                 resource_type="ContactFlow",
                 description=(
                     f"**{len(flagged)} `Set contact attributes` action(s) in "
                     f"{len(by_flow)} flow(s) store data under names that "
                     "look like PII or credentials.**\n\n"
+                    f"{secret_note}"
                     "The attribute name is the giveaway — this check "
                     "watches for keys like `ssn`, `dob`, `creditcard`, "
                     "`cvv`, `pin`, `password`, `accountnumber`, "
                     "`bankaccount`, `taxid`, `passportnumber` (full list in "
-                    "the source). If a Connect flow writes those names into "
-                    "contact attributes, the values end up in three places "
-                    "you probably don't want them:\n\n"
-                    "1. **Contact Trace Records (CTRs)** — attributes are "
-                    "part of the CTR JSON exported to your Kinesis or S3 "
-                    "stream after every contact. Anyone with read on that "
-                    "bucket sees the raw value.\n"
-                    "2. **Agent workspace** — supervisors and agents with "
-                    "'View contact record' permission can see attributes "
-                    "on a completed contact.\n"
-                    "3. **Flow logs / CloudWatch** — if flow logging is "
-                    "enabled, every attribute change writes a log line "
-                    "containing the value.\n\n"
+                    "the source).\n\n"
                     "**What the check flagged:**\n\n"
                     f"{chr(10).join(flow_lines)}{more_note}\n\n"
+                    "Storing a value in a contact attribute does not expose it "
+                    "by itself, but attributes travel to three places, and "
+                    "each needs its own control:\n\n"
+                    "1. **Contact records (CTRs)** — attributes are part of "
+                    "the contact record, including any Kinesis or S3 export. "
+                    "Access is governed by IAM and key policies on that "
+                    "destination. Contact Lens redaction applies to "
+                    "transcripts and recordings, not to attribute values.\n"
+                    "2. **The agent's Contact Control Panel (CCP)** — every "
+                    "user-defined attribute is delivered to the agent's "
+                    "browser with the contact (the Streams API returns them "
+                    "all), so a security-profile permission does not keep a "
+                    "value from the agent handling the contact. Viewing "
+                    "attributes on past contacts requires the **Contact "
+                    "attributes** permission alongside **Contact search** or "
+                    "**View my contacts**; **Restrict contact access** "
+                    "narrows this by hierarchy.\n"
+                    "3. **Flow logs / CloudWatch** — when flow logging is on, "
+                    "attribute changes are logged. Turn logging off around "
+                    "sensitive blocks with **Set logging behavior**, and "
+                    "limit who can read the log group.\n\n"
+                    "For an identifier (not a credential or card-authentication "
+                    "value) that the agent is meant to see, and whose record "
+                    "export and flow logs are controlled, record those controls "
+                    "as the review outcome. Otherwise, keep the reference and "
+                    "drop the value, as below.\n\n"
                     "**Fix (per attribute):** keep the *reference*, drop "
                     "the *value*. In the flow, replace:\n\n"
                     "```\n"
@@ -760,12 +823,17 @@ class SensitiveDataInAttributesCheck(BaseCheck):
                         RemediationStep(
                             order=3,
                             instruction=(
-                                "If you can't avoid attributes at all, at "
-                                "least enable Contact Lens sensitive-data "
-                                "redaction so the values are scrubbed "
-                                "before CTRs and recordings are exported."
+                                "If an identifier must stay in an attribute, "
+                                "control each place it travels: restrict who "
+                                "can read the contact-record export (IAM, S3 "
+                                "bucket and KMS key policies), turn flow "
+                                "logging off around the block with Set "
+                                "logging behavior, and confirm every agent "
+                                "who receives the contact may see the value. "
+                                "Never keep card verification codes, PINs or "
+                                "passwords this way."
                             ),
-                            console_path=("Connect console -> Analytics -> Contact Lens settings"),
+                            console_path=("Connect console -> Users -> Security profiles"),
                         ),
                     ],
                     references=[
@@ -774,8 +842,12 @@ class SensitiveDataInAttributesCheck(BaseCheck):
                             url="https://docs.aws.amazon.com/connect/latest/adminguide/customer-profiles.html",  # noqa: E501
                         ),
                         RemediationReference(
-                            title="Contact Lens sensitive data redaction",
-                            url="https://docs.aws.amazon.com/connect/latest/adminguide/sensitive-data-redaction.html",  # noqa: E501
+                            title="Display contact information to the agent in the CCP",
+                            url="https://docs.aws.amazon.com/connect/latest/adminguide/use-attribs-ccp.html",  # noqa: E501
+                        ),
+                        RemediationReference(
+                            title="Flow block: Set logging behavior",
+                            url="https://docs.aws.amazon.com/connect/latest/adminguide/set-logging-behavior.html",  # noqa: E501
                         ),
                     ],
                 ),

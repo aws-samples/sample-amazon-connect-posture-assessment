@@ -1012,6 +1012,8 @@ class AssessmentEngine:
         # state explanation instead of a silent empty section.
         list_denied_permission: Optional[str] = None
         list_error_first: Optional[str] = None
+        # First TDG listing gap: an empty map must not then claim no numbers.
+        number_gap_first: Optional[str] = None
         instances_seen_numbers = 0
         instances_with_flow_bound_numbers = 0
         numbers_bound_to_non_flow = 0  # Point at queues/etc, not flows
@@ -1026,7 +1028,7 @@ class AssessmentEngine:
 
         for instance in instances:
             try:
-                numbers = self._list_phone_numbers_for_instance(instance)
+                listing = self._list_phone_numbers_for_instance(instance)
             except _AccessDeniedListingPhoneNumbers:
                 list_denied_permission = "connect:ListPhoneNumbersV2"
                 continue
@@ -1039,6 +1041,9 @@ class AssessmentEngine:
                 )
                 continue
 
+            numbers = listing.numbers
+            if not listing.complete and number_gap_first is None:
+                number_gap_first = f"{instance.display_name}: {listing.limitations[0]}"
             if not numbers:
                 continue
             instances_seen_numbers += 1
@@ -1168,6 +1173,7 @@ class AssessmentEngine:
         status = self._diagnose_empty_journey_map(
             list_denied_permission=list_denied_permission,
             list_error_first=list_error_first,
+            number_gap_first=number_gap_first,
             instances_seen_numbers=instances_seen_numbers,
             instances_with_flow_bound_numbers=instances_with_flow_bound_numbers,
             numbers_bound_to_non_flow=numbers_bound_to_non_flow,
@@ -1501,43 +1507,30 @@ class AssessmentEngine:
                 alias_id = alias_id or parts[1]
         return str(bot_id), str(alias_id)
 
-    def _list_phone_numbers_for_instance(self, instance: ConnectInstance) -> List[Dict[str, Any]]:
+    def _list_phone_numbers_for_instance(self, instance: ConnectInstance) -> Any:
         """
-        Paginate ``connect:ListPhoneNumbersV2`` for one instance and
-        return every claimed number (raw API dicts).
+        Every number claimed to the instance or to one of its traffic
+        distribution groups, as a ``phone_numbers.PhoneNumberListing``.
 
-        Raises :class:`_AccessDeniedListingPhoneNumbers` if the API
-        rejects the request as unauthorized so the caller can bucket it
-        into a specific empty-state reason. Any other exception
-        propagates.
+        Raises :class:`_AccessDeniedListingPhoneNumbers` if listing the
+        instance's own numbers is denied, so the caller can bucket it into a
+        specific empty-state reason. Any other exception propagates. TDG
+        listing gaps are logged and returned with the instance's numbers.
         """
+        from .phone_numbers import list_instance_phone_numbers
+
         factory = self.aws_client_factory
-        all_numbers: List[Dict[str, Any]] = []
-        next_token: Optional[str] = None
-        for _ in range(20):  # Bounded page pull — 20 * 100 = 2000 numbers
-            kwargs: Dict[str, Any] = {
-                "TargetArn": instance.instance_arn,
-                "MaxResults": 100,
-            }
-            if next_token:
-                kwargs["NextToken"] = next_token
-            try:
-                resp = factory.call_api_with_resilience(
-                    factory.get_connect_client(),
-                    "list_phone_numbers_v2",
-                    "connect",
-                    **kwargs,
-                )
-            except Exception as e:  # noqa: BLE001
-                if factory.is_access_denied(e):
-                    raise _AccessDeniedListingPhoneNumbers() from e
-                raise
-            batch = resp.get("ListPhoneNumbersSummaryList") or []
-            all_numbers.extend(batch)
-            next_token = resp.get("NextToken")
-            if not next_token:
-                break
-        return all_numbers
+        try:
+            listing = list_instance_phone_numbers(
+                factory, instance.instance_id, instance.instance_arn
+            )
+        except Exception as e:  # noqa: BLE001
+            if factory.is_access_denied(e):
+                raise _AccessDeniedListingPhoneNumbers() from e
+            raise
+        for limitation in listing.limitations:
+            self.logger.warning("Journey map, %s: %s", instance.display_name, limitation)
+        return listing
 
     def _list_flow_associations_for_instance(self, instance: ConnectInstance) -> Dict[str, str]:
         """
@@ -1573,6 +1566,7 @@ class AssessmentEngine:
         instances_seen_numbers: int,
         instances_with_flow_bound_numbers: int,
         numbers_bound_to_non_flow: int,
+        number_gap_first: Optional[str] = None,
     ) -> Dict[str, str]:
         """Pick a plain-English explanation for an empty Journey Map."""
         if list_denied_permission is not None:
@@ -1602,6 +1596,21 @@ class AssessmentEngine:
                 ),
                 "hint": ("First error observed: " + list_error_first),
             }
+        if instances_seen_numbers == 0 and number_gap_first is not None:
+            return {
+                "reason": "phone_numbers_incomplete",
+                "message": (
+                    "No phone numbers claimed to the discovered instances were found, "
+                    "but the listing was incomplete: numbers claimed to a traffic "
+                    "distribution group (Amazon Connect Global Resiliency) could not "
+                    "be listed, so the instance may still have numbers."
+                ),
+                "hint": (
+                    "Grant `connect:ListTrafficDistributionGroups` and "
+                    "`connect:ListPhoneNumbersV2` on the traffic distribution "
+                    f"groups, then re-run. First gap observed: {number_gap_first}"
+                ),
+            }
         if instances_seen_numbers == 0:
             return {
                 "reason": "no_phone_numbers_claimed",
@@ -1622,17 +1631,24 @@ class AssessmentEngine:
             return {
                 "reason": "numbers_do_not_target_flows",
                 "message": (
-                    f"Every phone number the tool found "
-                    f"({numbers_bound_to_non_flow} total) is pointed "
-                    "somewhere other than a contact flow — a queue, "
-                    "an agent, or unassigned. The Journey Map only "
-                    "renders flows, so there's nothing to draw."
+                    f"None of the {numbers_bound_to_non_flow} phone number(s) the tool "
+                    "found has a voice flow association reported by "
+                    "connect:ListFlowAssociations, so there is no flow to draw. Usually "
+                    "the numbers point at a queue or agent, or are unassigned."
                 ),
                 "hint": (
-                    "In the Connect console, edit each inbound number "
-                    "you want visualized (Channels -> Phone numbers) "
-                    "and change 'Contact flow / IVR' to the flow the "
-                    "caller should land in."
+                    "If your numbers are assigned to flows in the console, compare "
+                    "`aws connect list-phone-numbers-v2 --target-arn <instance-arn>` "
+                    "with `aws connect list-flow-associations --instance-id <id> "
+                    "--resource-type VOICE_PHONE_NUMBER`: each association's ResourceId "
+                    "should match a PhoneNumberArn. Numbers claimed to a traffic "
+                    "distribution group are included when "
+                    "connect:ListTrafficDistributionGroups is allowed."
+                    + (
+                        f" The listing was incomplete: {number_gap_first}."
+                        if number_gap_first
+                        else ""
+                    )
                 ),
             }
         # Numbers exist and target flows, but every render was skipped
