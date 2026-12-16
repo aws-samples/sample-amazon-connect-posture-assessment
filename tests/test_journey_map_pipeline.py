@@ -215,6 +215,8 @@ def _engine(
             if kwargs.get("ResourceType") == "VOICE_PHONE_NUMBER":
                 return flow_resp
             return empty_flow_resp
+        if operation_name == "list_traffic_distribution_groups":
+            return {"TrafficDistributionGroupSummaryList": [], "NextToken": None}
         raise AssertionError(f"unexpected operation: {operation_name}")
 
     factory.call_api_with_resilience.side_effect = _dispatch
@@ -674,9 +676,12 @@ class TestListPhoneNumbersHelper:
                 "NextToken": None,
             },
         ]
+        # Then the TDG listing (none), answered explicitly rather than by a
+        # StopIteration from an exhausted side_effect list.
+        pages.append({"TrafficDistributionGroupSummaryList": [], "NextToken": None})
         engine = _engine()
         engine.aws_client_factory.call_api_with_resilience.side_effect = pages
-        result = engine._list_phone_numbers_for_instance(_instance())
+        result = engine._list_phone_numbers_for_instance(_instance()).numbers
         assert [n["PhoneNumber"] for n in result] == [
             "+18005550001",
             "+18005550002",

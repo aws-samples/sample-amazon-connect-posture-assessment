@@ -256,25 +256,27 @@ def _selected_execution_plan() -> tuple[list[AtomicControl], dict[str, BaseCheck
     }
 
 
-def _status_for(
-    rng: random.Random, outcome_index: int, disposition: FindingDisposition
-) -> CheckStatus:
+def _status_for(rng: random.Random, shown: set, disposition: FindingDisposition) -> CheckStatus:
     """Pick a deterministic status while guaranteeing every status is represented.
 
     Informational controls never emit FAIL in real runs (they record context,
     not defects), so the sample never shows one failing: a reader judging the
-    tool from the sample would otherwise see failures it cannot produce.
+    tool from the sample would otherwise see failures it cannot produce. Each
+    status not yet ``shown`` goes to the first control that can produce it, so
+    FAIL still appears even when the earliest controls are informational.
     """
-    required_statuses = tuple(CheckStatus)
-    if outcome_index < len(required_statuses):
-        status = required_statuses[outcome_index]
-    else:
-        statuses = [status for status, _ in STATUS_WEIGHTS]
-        weights = [weight for _, weight in STATUS_WEIGHTS]
-        status = rng.choices(statuses, weights=weights, k=1)[0]
-    if disposition is FindingDisposition.INFORMATIONAL and status is CheckStatus.FAIL:
-        return CheckStatus.PASS
-    return status
+    allowed = [
+        status
+        for status in CheckStatus
+        if not (disposition is FindingDisposition.INFORMATIONAL and status is CheckStatus.FAIL)
+    ]
+    for status in allowed:
+        if status not in shown:
+            return status
+    statuses = [status for status, _ in STATUS_WEIGHTS]
+    weights = [weight for _, weight in STATUS_WEIGHTS]
+    status = rng.choices(statuses, weights=weights, k=1)[0]
+    return status if status in allowed else CheckStatus.PASS
 
 
 def _describe(control: AtomicControl, check: BaseCheck, status: CheckStatus) -> str:
@@ -511,7 +513,7 @@ def build_sample_result(seed: int) -> AssessmentResult:
                 finding = journey_by_instance_and_id[(instance.instance_id, control.control_id)]
             else:
                 check = base_checks[control.control_id]
-                status = _status_for(rng, len(findings), control.disposition)
+                status = _status_for(rng, {f.status for f in findings}, control.disposition)
                 finding = Finding(
                     check_id=control.control_id,
                     check_name=control.name,

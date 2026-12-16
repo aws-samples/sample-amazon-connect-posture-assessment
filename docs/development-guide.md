@@ -363,6 +363,7 @@ amazon_connect_assessment/
 ├── score_policy.py           # Shared disposition-aware scored-control policy
 ├── report_generator.py       # JSON/CSV plus self-contained Cloudscape HTML data contract
 ├── network_resilience.py     # Retry logic, exponential backoff, rate limit detection
+├── phone_numbers.py          # Shared instance + traffic distribution group number listing, cached per run
 ├── logging_config.py         # Structured logging setup
 │
 ├── analyzers/                # Collect raw data from AWS APIs into ConnectInstance

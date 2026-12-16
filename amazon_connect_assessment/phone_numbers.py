@@ -7,13 +7,44 @@ claimed to the instance"; numbers claimed to a traffic distribution group
 TDG's ARN is the ``TargetArn``. Listing the instance alone therefore misses
 every TDG-claimed number, which made the journey map report that no number
 targets a flow on instances whose flow-bound numbers live on a TDG.
+
+One rule for TDG gaps, applied by every caller:
+
+* TDGs could not be listed (``tdgs_unknown``): whether any exist is unknown.
+  The common instance has none, so the instance's numbers are used as the
+  inventory and coverage is not marked incomplete (the same policy as
+  ``capacity_checks._instance_has_traffic_distribution_groups``). Callers
+  must not *claim* the inventory is complete either: an empty or
+  single-country result is qualified with the gap, and a denied permission
+  is reported.
+* A TDG is known to exist but its numbers could not be listed
+  (``known_gap``): numbers are known to be missing, so coverage that
+  depends on them is incomplete.
 """
 
+import copy
+import threading
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+from botocore.exceptions import BotoCoreError, ClientError
+
+from .network_resilience import NetworkResilienceError
 
 # Bounded page pulls; also guards against a repeating NextToken.
 _MAX_PAGES = 400
+
+TDG_PERMISSION = "connect:ListTrafficDistributionGroups"
+NUMBERS_PERMISSION = "connect:ListPhoneNumbersV2"
+
+
+class PaginationError(Exception):
+    """A listing kept paginating past the bound or repeated a token."""
+
+
+# Failures a TDG listing may raise and still be reported as a gap. Anything
+# else (a bug, a StopIteration from a test double) propagates.
+_LISTING_ERRORS = (ClientError, BotoCoreError, NetworkResilienceError, PaginationError)
 
 
 @dataclass
@@ -21,10 +52,22 @@ class PhoneNumberListing:
     """Numbers found for an instance, and why some may be missing."""
 
     numbers: List[Dict[str, Any]] = field(default_factory=list)
-    # Human-readable gaps in TDG coverage. The instance's own numbers are
-    # never partial: a failure there raises.
+    # Human-readable TDG gaps. The instance's own numbers are never partial:
+    # a failure listing them raises.
     limitations: List[str] = field(default_factory=list)
-    tdg_count: int = 0
+    # None when TDGs could not be listed, so the count is unknown.
+    tdg_count: Optional[int] = 0
+    # A TDG is known to exist but its numbers could not be listed.
+    known_gap: bool = False
+    denied_permissions: List[str] = field(default_factory=list)
+
+    @property
+    def tdgs_unknown(self) -> bool:
+        return self.tdg_count is None
+
+    @property
+    def complete(self) -> bool:
+        return not self.tdgs_unknown and not self.known_gap
 
 
 def _pages(factory, operation: str, list_key: str, **kwargs) -> List[Dict[str, Any]]:
@@ -40,21 +83,44 @@ def _pages(factory, operation: str, list_key: str, **kwargs) -> List[Dict[str, A
         if not token:
             break
         if token in seen:
-            raise ValueError(f"{operation} returned a repeated NextToken")
+            raise PaginationError(f"{operation} returned a repeated NextToken")
         seen.add(token)
     else:
-        raise ValueError(f"{operation} still paginating after {_MAX_PAGES} pages")
+        raise PaginationError(f"{operation} still paginating after {_MAX_PAGES} pages")
     return items
+
+
+# Per-factory cache: the journey map, journey findings and checks all list the
+# same instance's numbers, against APIs with low request-rate limits. One
+# factory serves one CLI run.
+_cache_lock = threading.Lock()
+_CACHE_ATTR = "_phone_number_listing_cache"
 
 
 def list_instance_phone_numbers(factory, instance_id: str, instance_arn: str) -> PhoneNumberListing:
     """Every number claimed to the instance or to one of its TDGs.
 
-    Errors listing the instance's own numbers propagate, so each caller
-    keeps its error policy (access denied vs other). TDG discovery is best
-    effort: a failure is recorded as a limitation rather than discarding the
-    instance's numbers.
+    Errors listing the instance's own numbers propagate (and are not cached),
+    so each caller keeps its error policy. TDG discovery is best effort, per
+    the module rule. Each caller gets its own copy of the cached result.
     """
+    key: Tuple[str, str] = (instance_id, instance_arn)
+    with _cache_lock:
+        cache = factory.__dict__.setdefault(_CACHE_ATTR, {})
+        cached = cache.get(key)
+    if cached is None:
+        cached = _list(factory, instance_id, instance_arn)
+        with _cache_lock:
+            cache[key] = cached
+    return copy.deepcopy(cached)
+
+
+def _gap_reason(factory, error: Exception) -> Tuple[str, bool]:
+    denied = bool(factory.is_access_denied(error))
+    return ("access denied" if denied else type(error).__name__), denied
+
+
+def _list(factory, instance_id: str, instance_arn: str) -> PhoneNumberListing:
     listing = PhoneNumberListing()
     seen_arns = set()
 
@@ -84,11 +150,14 @@ def list_instance_phone_numbers(factory, instance_id: str, instance_arn: str) ->
             InstanceId=instance_id,
             MaxResults=10,
         )
-    except Exception as e:  # noqa: BLE001
-        reason = "access denied" if factory.is_access_denied(e) else type(e).__name__
+    except _LISTING_ERRORS as e:
+        reason, denied = _gap_reason(factory, e)
+        listing.tdg_count = None
+        if denied:
+            listing.denied_permissions.append(TDG_PERMISSION)
         listing.limitations.append(
             f"traffic distribution groups could not be listed ({reason}); numbers claimed "
-            "to a traffic distribution group may be missing"
+            "to a traffic distribution group, if any, are not included"
         )
         return listing
 
@@ -107,8 +176,11 @@ def list_instance_phone_numbers(factory, instance_id: str, instance_arn: str) ->
                     MaxResults=1000,
                 )
             )
-        except Exception as e:  # noqa: BLE001
-            reason = "access denied" if factory.is_access_denied(e) else type(e).__name__
+        except _LISTING_ERRORS as e:
+            reason, denied = _gap_reason(factory, e)
+            listing.known_gap = True
+            if denied and NUMBERS_PERMISSION not in listing.denied_permissions:
+                listing.denied_permissions.append(NUMBERS_PERMISSION)
             listing.limitations.append(
                 f"numbers on traffic distribution group {tdg.get('Name') or tdg.get('Id')} "
                 f"could not be listed ({reason})"

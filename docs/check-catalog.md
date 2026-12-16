@@ -61,7 +61,9 @@ Each outcome carries the catalog's pillar, disposition, and methodology.
 Severity is the effective severity: the catalog default, or a configured
 BaseCheck override. The three `res-quota-*` controls escalate severity with
 measured utilization or growth and can emit a severity above their default (up
-to Critical). The methodology fields are:
+to Critical). `sec-sensitive-data-001` defaults to Medium and is emitted as High
+when a flagged attribute name is a credential or card sensitive authentication
+data (`cvv`, `pin`, `password`), which must not be stored at all. The methodology fields are:
 
 - **reason**: why the question is assessed;
 - **evidence source**: the API, configuration, or path evidence inspected;

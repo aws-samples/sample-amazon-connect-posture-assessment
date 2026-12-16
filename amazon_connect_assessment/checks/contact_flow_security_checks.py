@@ -54,6 +54,22 @@ _SENSITIVE_ATTR_PATTERNS = (
     "passportnumber",
 )
 
+# Names that denote a credential or card sensitive authentication data, which
+# must not be retained at all (PCI DSS v4.0 3.3.1), whatever access controls
+# apply. Short tokens ("pin", "pwd") match whole words only, so "shipping" or
+# "mapping" do not escalate.
+_AUTH_SECRET_SUBSTRINGS = ("cvv", "cvc", "password", "passcode")
+_AUTH_SECRET_TOKENS = {"pin", "pwd"}
+
+
+def _is_auth_secret(name: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9]", "", name.lower())
+    if any(part in normalized for part in _AUTH_SECRET_SUBSTRINGS):
+        return True
+    words = re.split(r"[^A-Za-z0-9]+|(?<=[a-z])(?=[A-Z])", name)
+    return any(w.lower() in _AUTH_SECRET_TOKENS for w in words if w)
+
+
 # Transfer-to-phone-number action type variants.
 _PHONE_TRANSFER_TYPES = {
     "TransferContactToPhoneNumber",
@@ -203,8 +219,10 @@ class DynamicPromptInjectionCheck(BaseCheck):
                 "Finds prompts that speak or display text built from a value the flow does "
                 "not fix in advance, such as a contact attribute filled from caller input, a "
                 "bot slot, or a Lambda result. If a caller can influence that value, they may "
-                "be able to change what the IVR says or what an agent is told. Results are "
-                "review candidates, not confirmed injection findings."
+                "be able to change what the IVR says or what an agent is told. Only "
+                "reachable prompts that are SSML, or that run in an agent, whisper or other "
+                "non-caller flow, are flagged. Results are review candidates, not confirmed "
+                "injection findings."
             ),
         )
 
@@ -692,41 +710,67 @@ class SensitiveDataInAttributesCheck(BaseCheck):
                 else ""
             )
 
+            secrets = sorted(
+                {f["attribute_name"] for f in flagged if _is_auth_secret(f["attribute_name"])}
+            )
+            secret_note = (
+                (
+                    "**Credentials and card-authentication values must not be stored "
+                    f"at all** ({', '.join(f'`{n}`' for n in secrets)}). PCI DSS v4.0 "
+                    "Requirement 3.3.1 prohibits keeping sensitive authentication data, "
+                    "such as card verification codes and PINs, after authorization, "
+                    "even encrypted, and access controls do not change that. A password "
+                    "should never leave the step that verifies it. Remove these "
+                    "attributes; the controls below do not make them acceptable.\n\n"
+                )
+                if secrets
+                else ""
+            )
+
             return self.create_finding(
                 status=CheckStatus.FAIL,
+                # Escalated when a flagged name is a credential or SAD value.
+                severity=Severity.HIGH if secrets else Severity.MEDIUM,
                 resource_id=instance.instance_id,
                 resource_type="ContactFlow",
                 description=(
                     f"**{len(flagged)} `Set contact attributes` action(s) in "
                     f"{len(by_flow)} flow(s) store data under names that "
                     "look like PII or credentials.**\n\n"
+                    f"{secret_note}"
                     "The attribute name is the giveaway — this check "
                     "watches for keys like `ssn`, `dob`, `creditcard`, "
                     "`cvv`, `pin`, `password`, `accountnumber`, "
                     "`bankaccount`, `taxid`, `passportnumber` (full list in "
-                    "the source). Storing a value in a contact attribute does "
-                    "not expose it by itself, but attributes travel to three "
-                    "places, and each needs its own control:\n\n"
+                    "the source).\n\n"
+                    "**What the check flagged:**\n\n"
+                    f"{chr(10).join(flow_lines)}{more_note}\n\n"
+                    "Storing a value in a contact attribute does not expose it "
+                    "by itself, but attributes travel to three places, and "
+                    "each needs its own control:\n\n"
                     "1. **Contact records (CTRs)** — attributes are part of "
                     "the contact record, including any Kinesis or S3 export. "
                     "Access is governed by IAM and key policies on that "
                     "destination. Contact Lens redaction applies to "
                     "transcripts and recordings, not to attribute values.\n"
-                    "2. **Contact search and the agent workspace** — viewing "
-                    "attributes requires the **Contact attributes** "
-                    "security-profile permission, alongside **Contact "
-                    "search** or **View my contacts**; **Restrict contact "
-                    "access** narrows this by hierarchy.\n"
+                    "2. **The agent's Contact Control Panel (CCP)** — every "
+                    "user-defined attribute is delivered to the agent's "
+                    "browser with the contact (the Streams API returns them "
+                    "all), so a security-profile permission does not keep a "
+                    "value from the agent handling the contact. Viewing "
+                    "attributes on past contacts requires the **Contact "
+                    "attributes** permission alongside **Contact search** or "
+                    "**View my contacts**; **Restrict contact access** "
+                    "narrows this by hierarchy.\n"
                     "3. **Flow logs / CloudWatch** — when flow logging is on, "
                     "attribute changes are logged. Turn logging off around "
                     "sensitive blocks with **Set logging behavior**, and "
                     "limit who can read the log group.\n\n"
-                    "If those controls are already in place for every "
-                    "flagged attribute, record that and close the review. "
-                    "Otherwise, the most robust fix is to avoid storing the "
-                    "raw value at all:\n\n"
-                    "**What the check flagged:**\n\n"
-                    f"{chr(10).join(flow_lines)}{more_note}\n\n"
+                    "For an identifier (not a credential or card-authentication "
+                    "value) that the agent is meant to see, and whose record "
+                    "export and flow logs are controlled, record those controls "
+                    "as the review outcome. Otherwise, keep the reference and "
+                    "drop the value, as below.\n\n"
                     "**Fix (per attribute):** keep the *reference*, drop "
                     "the *value*. In the flow, replace:\n\n"
                     "```\n"
@@ -779,12 +823,17 @@ class SensitiveDataInAttributesCheck(BaseCheck):
                         RemediationStep(
                             order=3,
                             instruction=(
-                                "If you can't avoid attributes at all, at "
-                                "least enable Contact Lens sensitive-data "
-                                "redaction so the values are scrubbed "
-                                "before CTRs and recordings are exported."
+                                "If an identifier must stay in an attribute, "
+                                "control each place it travels: restrict who "
+                                "can read the contact-record export (IAM, S3 "
+                                "bucket and KMS key policies), turn flow "
+                                "logging off around the block with Set "
+                                "logging behavior, and confirm every agent "
+                                "who receives the contact may see the value. "
+                                "Never keep card verification codes, PINs or "
+                                "passwords this way."
                             ),
-                            console_path=("Connect console -> Analytics -> Contact Lens settings"),
+                            console_path=("Connect console -> Users -> Security profiles"),
                         ),
                     ],
                     references=[
@@ -793,8 +842,12 @@ class SensitiveDataInAttributesCheck(BaseCheck):
                             url="https://docs.aws.amazon.com/connect/latest/adminguide/customer-profiles.html",  # noqa: E501
                         ),
                         RemediationReference(
-                            title="Contact Lens sensitive data redaction",
-                            url="https://docs.aws.amazon.com/connect/latest/adminguide/sensitive-data-redaction.html",  # noqa: E501
+                            title="Display contact information to the agent in the CCP",
+                            url="https://docs.aws.amazon.com/connect/latest/adminguide/use-attribs-ccp.html",  # noqa: E501
+                        ),
+                        RemediationReference(
+                            title="Flow block: Set logging behavior",
+                            url="https://docs.aws.amazon.com/connect/latest/adminguide/set-logging-behavior.html",  # noqa: E501
                         ),
                     ],
                 ),

@@ -1070,10 +1070,13 @@ _CONTROLS = (
             "Parsed Set/UpdateContactAttributes keys are matched case-insensitively against sensitive-name hints.",
             "Names do not reveal values, provenance, tokenization, reachability, retention, or actual CTR/log exposure; custom names can evade the hints.",
             "The result is a data-lineage candidate and can include benign or already-tokenized fields.",
-            "Inspect actual values and routes; where an attribute must hold sensitive data, confirm contact-record export access, the Contact attributes security-profile permission, and flow-logging controls; otherwise remove secrets and tokenize or mask the identifier.",
+            "Inspect actual values and routes. Remove credentials and card authentication data outright (PCI DSS 3.3.1 forbids retaining them however access is controlled). For other identifiers, tokenize or mask the value, or confirm contact-record export access and flow-logging controls and that every agent receiving the contact may see it, since the CCP receives all user-defined attributes.",
         ),
         _base_executor("contact_flow_security_checks", "SensitiveDataInAttributesCheck"),
         True,
+        # MEDIUM by default; HIGH when a flagged name is a credential or card
+        # sensitive authentication data (cvv, pin, password).
+        dynamic_severity=True,
     ),
     _control(
         "sec-pii-prompts-001",

@@ -106,14 +106,19 @@ def discover_entry_points(
 
     # Phone numbers back voice, SMS and WhatsApp entries.
     try:
-        raw_numbers, number_gaps = _list_raw_phone_numbers(instance_id, instance_arn, factory)
+        listing = _list_raw_phone_numbers(instance_id, instance_arn, factory)
+        raw_numbers = listing.numbers
     except Exception as e:  # noqa: BLE001
-        raw_numbers, number_gaps = [], []
+        listing, raw_numbers = None, []
         _gap("ListPhoneNumbersV2", "connect:ListPhoneNumbersV2", ("VOICE", "CHAT"), e)
-    if number_gaps:
-        # Missing TDG numbers can hide voice and SMS entry points.
-        found.limitations.extend(number_gaps)
-        found.incomplete_channels.update(("VOICE", "CHAT"))
+    if listing is not None:
+        # Shared rule (phone_numbers module): an unknown TDG set is recorded
+        # but does not mark coverage incomplete, since most instances have no
+        # TDG; a known TDG whose numbers could not be listed does.
+        found.limitations.extend(listing.limitations)
+        found.denied_permissions.extend(listing.denied_permissions)
+        if listing.known_gap:
+            found.incomplete_channels.update(("VOICE", "CHAT"))
     numbers_by_arn = {n["PhoneNumberArn"]: n for n in raw_numbers if n.get("PhoneNumberArn")}
 
     associations: Dict[str, Dict[str, str]] = {}
@@ -351,10 +356,8 @@ def _observed_entry_points(
     return observed
 
 
-def _list_raw_phone_numbers(
-    instance_id: str, instance_arn: str, factory: AWSClientFactory
-) -> Tuple[List[Dict[str, Any]], List[str]]:
-    """Numbers claimed to the instance or its TDGs, and any TDG listing gaps.
+def _list_raw_phone_numbers(instance_id: str, instance_arn: str, factory: AWSClientFactory):
+    """Numbers claimed to the instance or its TDGs, with any TDG listing gaps.
 
     Errors listing the instance's own numbers propagate. ``TargetArn`` on each
     number is the instance or TDG it is claimed to, never its flow; the
@@ -362,8 +365,7 @@ def _list_raw_phone_numbers(
     """
     from ..phone_numbers import list_instance_phone_numbers
 
-    listing = list_instance_phone_numbers(factory, instance_id, instance_arn)
-    return listing.numbers, listing.limitations
+    return list_instance_phone_numbers(factory, instance_id, instance_arn)
 
 
 def _list_email_addresses(instance_id: str, factory: AWSClientFactory) -> Dict[str, Dict[str, Any]]:

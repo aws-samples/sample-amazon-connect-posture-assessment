@@ -48,46 +48,23 @@ from .base import BaseCheck, CheckContext, _error_code
 
 _PARSER = ContactFlowParser()
 
-# Bounded page pull, mirroring engine.py's _list_phone_numbers_for_instance:
-# 20 pages * 100 per page = 2000 numbers, comfortably above any single
-# instance's or TDG's real phone number count while still bounding worst
-# case API calls.
-_MAX_PHONE_NUMBER_PAGES = 20
-_PHONE_NUMBER_PAGE_SIZE = 100
-
 
 def _list_all_phone_numbers(factory, target_arn: str) -> List[Dict[str, Any]]:
     """
-    Paginate ``connect:ListPhoneNumbersV2`` for a single TargetArn (an
-    instance ARN or a traffic distribution group ARN) and return every
-    claimed number.
-
-    A single unpaginated call with ``MaxResults=50`` silently truncates
-    deployments with more than 50 numbers bound to a given target,
-    undercounting (or in the worst case, zeroing out) the "numbers on
-    this TDG" evidence used by ACGRPhoneNumberBindingCheck. Raises on
-    error so callers can distinguish AccessDenied from "no numbers".
+    Every number claimed to one TargetArn (an instance or a traffic
+    distribution group), via the shared bounded pager. Raises on error,
+    including when the page bound is exhausted, so a large TDG is never
+    silently undercounted and callers can tell AccessDenied from "no numbers".
     """
-    all_numbers: List[Dict[str, Any]] = []
-    next_token: Optional[str] = None
-    for _ in range(_MAX_PHONE_NUMBER_PAGES):
-        kwargs: Dict[str, Any] = {
-            "TargetArn": target_arn,
-            "MaxResults": _PHONE_NUMBER_PAGE_SIZE,
-        }
-        if next_token:
-            kwargs["NextToken"] = next_token
-        resp = factory.call_api_with_resilience(
-            factory.get_connect_client(),
-            "list_phone_numbers_v2",
-            "connect",
-            **kwargs,
-        )
-        all_numbers.extend(resp.get("ListPhoneNumbersSummaryList") or [])
-        next_token = resp.get("NextToken")
-        if not next_token:
-            break
-    return all_numbers
+    from ..phone_numbers import _pages
+
+    return _pages(
+        factory,
+        "list_phone_numbers_v2",
+        "ListPhoneNumbersSummaryList",
+        TargetArn=target_arn,
+        MaxResults=1000,
+    )
 
 
 # Required instance-level voice metrics for this alarm-coverage control.
@@ -1258,7 +1235,8 @@ class ACGRPhoneNumberBindingCheck(BaseCheck):
         except Exception as e:
             if factory.is_access_denied(e):
                 return self.skipped_for_access_denied(context, "connect:ListPhoneNumbersV2")
-            instance_numbers = []
+            # An unknown count must not read as "no numbers on the instance".
+            raise
 
         tdg_number_counts: Dict[str, int] = {}
         tdgs_denied = False
@@ -1273,7 +1251,8 @@ class ACGRPhoneNumberBindingCheck(BaseCheck):
                 if factory.is_access_denied(e):
                     tdgs_denied = True
                     break
-                tdg_number_counts[tdg_name] = 0
+                # Zero would report a TDG with numbers as empty.
+                raise
 
         if tdgs_denied and not tdg_number_counts:
             return self.skipped_for_access_denied(context, "connect:ListPhoneNumbersV2")
@@ -1648,13 +1627,22 @@ class CarrierDiversityCheck(BaseCheck):
         numbers = listing.numbers
         evidence: dict = {
             "phone_number_count": len(numbers),
-            "traffic_distribution_groups": listing.tdg_count,
+            "traffic_distribution_groups": (
+                "unknown" if listing.tdgs_unknown else listing.tdg_count
+            ),
+            "listing_complete": listing.complete,
             "listing_limitations": listing.limitations,
         }
+        # Never present a partial inventory as complete (phone_numbers rule).
+        gap_note = (
+            ""
+            if listing.complete
+            else (f"\n\nThis inventory may be incomplete: {'; '.join(listing.limitations)}.")
+        )
 
         if not numbers:
             reason = f"No phone numbers are claimed to {instance.display_name}."
-            if listing.limitations:
+            if not listing.complete:
                 reason = (
                     f"No phone numbers were found for {instance.display_name}, but the "
                     f"listing was incomplete: {'; '.join(listing.limitations)}."
@@ -1683,7 +1671,7 @@ class CarrierDiversityCheck(BaseCheck):
                     "there. Amazon Connect already runs across multiple Availability Zones "
                     "within a Region; Region-level failover with Amazon Connect Global "
                     "Resiliency is a separate design choice covered by the `res-acgr-*` "
-                    "controls, and is not implied here."
+                    "controls, and is not implied here." + gap_note
                 ),
                 evidence=evidence,
             )
@@ -1694,7 +1682,7 @@ class CarrierDiversityCheck(BaseCheck):
             resource_type="ConnectInstance",
             description=(
                 f"Phone numbers on {instance.display_name} are claimed in "
-                f"{len(country_counts)} countries ({', '.join(sorted(country_counts))})."
+                f"{len(country_counts)} countries ({', '.join(sorted(country_counts))})." + gap_note
             ),
             evidence=evidence,
         )
