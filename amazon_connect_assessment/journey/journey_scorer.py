@@ -67,7 +67,8 @@ def _mask_email(address: str) -> str:
 def _mask_entry(entry_type: str, identifier: str) -> str:
     """Mask an entry identifier for report evidence.
 
-    Phone numbers keep their last 4 digits and email addresses their domain.
+    Phone numbers keep their last 4 digits; email addresses keep their first
+    character and domain.
     Observed entry flows are labelled by flow name, and unresolved messaging
     or email entries by resource ID; neither is customer data.
     """

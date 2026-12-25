@@ -27,7 +27,8 @@ design records for the Amazon Connect Customer Posture Assessment Tool.
 - [Report formats](report-formats.md) — HTML, JSON, CSV, and failed-control-only ASFF contracts, including the scored-control denominator.
 - [Performance guide](performance-optimization.md) — parallel execution, retry tuning, and journey-scoring bounds.
 - [IAM policy template](iam-policy-template.json) — canonical read-only
-  `List`, `Get`, and `Describe` permissions, plus `cloudtrail:LookupEvents`, for the assessment; optional
+  `List`, `Get`, `Describe`, `Search`, and `View` permissions (including
+  `cloudtrail:LookupEvents` and `budgets:ViewBudget`) for the assessment; optional
   S3 publishing writes are documented separately.
 
 ## AWS Documentation
@@ -49,6 +50,8 @@ configuration guide.
 
 - [Health-check framework](design/health-check-framework.md) — broader customer health-review model and proposed roadmap.
 - [Same-account IAM CloudFormation spec](design/specs/same-account-iam-cloudformation-spec.md) — implementation record and design rationale.
+- [Improvement backlog](design/improvement-backlog.md) — known gaps in the control catalog and the journey pipeline.
+- [Toll-fraud controls](design/toll-fraud-controls.md) — analysis behind the telephony toll-fraud controls.
 
 ## Source-of-Truth Rules
 

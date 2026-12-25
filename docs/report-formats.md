@@ -3,7 +3,7 @@
 The CLI writes reports to `output.directory`, which defaults to `./reports`.
 Filename templates are basenames; directory separators are rejected.
 
-All formats use the same 64-control catalog and emit canonical IDs only
+All formats use the same 68-control catalog and emit canonical IDs only
 (except the ASFF finding `Id`, which keeps the historical provider IDs; see
 [ASFF](#asff)). Migration note: the legacy input aliases `journey-sec-001` and
 `journey-cost-001` remain accepted for selection, but output uses
@@ -57,7 +57,9 @@ bundle, fonts, report-data JSON, and Journey Map into one offline file. It inclu
   and evidence for every finding in the selected report scope;
 - methodology sections for why the control exists, evidence source, proof
   limitations, developer/admin meaning, and verification criteria;
-- the Customer Journey Map, covering entry points on every channel, when flow analysis is enabled.
+- the Customer Journey Map, covering entry points on every channel, when flow
+  analysis is enabled. An instance appears only if it has at least one claimed
+  phone number and its phone-number and voice flow-association lookups succeed.
 
 The JSON and CSV export actions remain explicitly labeled as full-assessment,
 all-instance exports. Print and PDF output follow the selected report scope.
@@ -81,7 +83,7 @@ JSON is the complete machine-readable result. Top-level fields are:
 | `posture_roadmap` | Per-pillar scored-control posture keyed by pillar: `pillar`, `total_records`, `scored_control_numerator`, `scored_control_denominator`, `pass_rate`, `maturity_level`, and `improvement_actions`. |
 | `instances` | Assessed Amazon Connect Customer instance metadata. |
 | `findings` | Canonical control outcomes. |
-| `journey_map_entries` | Phone-number and flow diagram data for the HTML map. Entries contain the claimed phone number in full (not masked), along with its type, country code, and description. |
+| `journey_map_entries` | Entry-point and flow diagram data for the HTML map, one entry per entry point on any channel, with `channel`, `entry_type`, `entry_identifier`, and `entry_label`. Identifiers are not masked: phone, SMS, and WhatsApp numbers and email addresses appear in full. `phone_number` is empty for non-phone entries, and phone entries also carry type, country code, and description. |
 | `journey_map_status` | Object with `reason` (slug), `message`, and `hint` explaining why the Journey Map is empty; `null` when entries exist or the map was not computed. |
 | `metadata` | Tool version and execution metadata. |
 | `execution_errors` | Errors retained while the assessment continued. |

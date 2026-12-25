@@ -47,7 +47,7 @@ The HTML report spans two ownership boundaries:
 
 - Python in `report_generator.py` owns the report-data schema, embeds the
   `report-data` JSON island, and produces the self-contained HTML shell plus
-  backend JSON and CSV exports. It also computes the accepted Caller Journey
+  backend JSON and CSV exports. It also computes the accepted Customer Journey
   Map layout and the portable SVG/draw.io exports; the browser renders that
   same model interactively.
 - React/Cloudscape in `frontend/src/` owns rendering, report scope, metric and
@@ -99,8 +99,8 @@ pytest tests/test_engine.py::TestAssessmentEngine::test_run_assessment_integrati
 pytest --no-cov
 ```
 
-`pytest.ini` declares `unit`, `property`, and `integration` markers, but no
-tests apply them yet, so `pytest -m <marker>` currently selects nothing.
+`pytest.ini` declares `unit`, `integration`, `property`, and `slow` markers,
+but no tests apply them yet, so `pytest -m <marker>` currently selects nothing.
 
 Coverage gate is 65%. The htmlcov/ report is written after each run — open `htmlcov/index.html` to browse line-level coverage.
 
@@ -108,7 +108,7 @@ Coverage gate is 65%. The htmlcov/ report is written after each run — open `ht
 
 ## Code quality
 
-All of these run in CI on every push. Fix them locally before pushing:
+All of these run in CI (see [CI pipeline](#ci-pipeline)). Fix them locally before pushing:
 
 ```bash
 # Format (replaces black + isort)
@@ -166,7 +166,7 @@ capture script comes from the AWS Samples Cloudscape report workflow.
 ## Adding a new canonical control
 
 The unified catalog contains 68 canonical records. Each record owns one root
-condition, disposition, methodology, and executor. Of the current records, 60
+condition, disposition, methodology, and executor. Of the current records, 64
 use a `BaseCheck` executor and 4 use the Journey executor. Add the catalog
 record before registering a new executor; catalog hydration rejects missing,
 duplicate, aliased, or mismatched IDs.
@@ -334,7 +334,9 @@ def test_with_real_connect_api():
 
 ### 4. Update documentation
 
-Update the curated `docs/check-catalog.md` row and any affected user guidance.
+Update the curated `docs/check-catalog.md` row, its counts, and the Generative
+AI index if relevant, every control count in `README.md` and `docs/README.md`,
+and any affected user guidance.
 `DocsGenerator` consumes `CheckRegistry.get_selected_controls()` and can create
 derived catalogs containing Journey-backed controls, disposition, root
 condition, and methodology. Do not use it to overwrite the curated catalog.
@@ -375,7 +377,7 @@ amazon_connect_assessment/
 │
 ├── checks/                   # Assessment logic — one file per domain
 │   ├── base.py               # BaseCheck, CheckContext, create_finding(), skipped_for_access_denied()
-│   ├── control_registry.py   # Immutable 64-control identity, disposition, and methodology catalog
+│   ├── control_registry.py   # Immutable 68-control identity, disposition, and methodology catalog
 │   ├── registry.py           # BaseCheck executors plus unified selected-control view
 │   ├── registration.py       # register_all_checks() — central loader and AND-filtered selector
 │   ├── config.py             # Per-check configuration helpers
@@ -387,7 +389,8 @@ amazon_connect_assessment/
 │   ├── capacity_checks.py    # Quota headroom and 90-day growth
 │   ├── contact_flow_behavior_checks.py
 │   ├── acxd_checks.py          # Connect-side Agentic CX handoff, error-route, and escalation evidence
-│   ├── reliability_advanced_checks.py  # resilience_checks.py was removed — see its module docstring history
+│   ├── reliability_advanced_checks.py
+│   ├── telephony_fraud_checks.py  # Toll-fraud controls: IP access, outbound scope and destinations, alerting
 │   ├── cost_optimization_checks.py / cost_intelligence_checks.py / cost_containment_checks.py
 │   ├── operational_excellence_checks.py
 │   ├── performance_efficiency_checks.py
@@ -399,13 +402,14 @@ amazon_connect_assessment/
 │   ├── flow_complexity.py       # Complexity scoring
 │   └── flow_patterns.py        # Pattern detection (auth, personalization, transfer)
 │
-├── journey/                  # Caller Journey Mapping — discovery experience
+├── journey/                  # Customer Journey Mapping — discovery experience
 │   ├── __init__.py           # run_journey_mapping() — pipeline orchestrator
 │   ├── models.py             # PhoneNumberEntry, SuperGraph, JourneyPath, JourneyScore
-│   ├── topology.py           # Phone number → flow resolution, tier classification
+│   ├── topology.py           # Entry-point discovery on every channel, tier classification
 │   ├── super_graph.py        # Stitches flows at transfer edges into instance-wide graph
 │   ├── path_enumerator.py    # Bounded iterative DFS: depth 50 and 200 paths per entry (defaults),
 │   │                         #   5,000 paths per instance and 100,000 steps per entry (constants)
+│   ├── channels.py           # Per-channel journey scoring rules
 │   ├── journey_scorer.py     # Security/CX/cost scoring per path + finding generation
 │   ├── view_model.py         # Caller-focused projection of flow graphs for the Journey Map
 │   └── renderer.py           # Journey Map renderer plus SVG / draw.io exporters
@@ -434,7 +438,7 @@ cloudformation/
 └── AmazonConnectSelfAssessmentPolicy.yaml # Deploy to grant your account the required IAM permissions
 
 tests/                        # pytest suite (moto for AWS mocking)
-config/                       # assessment_config.yaml template
+config/                       # assessment_config.{yaml,json} templates, performance_config.yaml
 docs/                         # This file and companions
 ```
 
@@ -522,7 +526,15 @@ GitHub Actions runs on pushes to `main` and `develop` and on pull requests to
   `npm run check` (fails when the committed bundle is stale) on Node.js 20
 - **Security audit** — pip-audit on dependencies
 
-See `.github/workflows/ci.yml` for the full definition.
+See `.github/workflows/ci.yml` for the full definition. Other workflows in
+`.github/workflows/`:
+
+- `cfn-lint.yml` — CloudFormation lint on pull requests to `main`
+- `ash-security-scan.yml` — Automated Security Helper (ASH) scan on pull
+  requests to `main`
+- `ash-full-repository-scan.yml` — full-repository ASH scan on pushes to
+  `main`, monthly on a schedule, and on manual dispatch
+- `label.yml` — applies pull request labels
 
 ---
 

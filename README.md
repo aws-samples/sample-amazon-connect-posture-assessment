@@ -71,6 +71,8 @@ The sample uses synthetic instances and contains no customer data.
 ### 1. Check prerequisites
 
 - **Python 3.12 or later** — `python3 --version`
+- **Git** — `git --version` (`pipx install git+…` clones the repository with it)
+- **pipx** — `pipx --version` (see [Installation](docs/user-guide.md#installation) if it is missing)
 - **AWS credentials** for the account hosting the Amazon Connect Customer instance
 - **Network access** to AWS API endpoints
 
@@ -234,7 +236,7 @@ The [editable Draw.io source](docs/architecture.drawio) is included.
   encryption, then uploads the report. Review the target and permissions before
   enabling it.
 - **Reports contain configuration detail.** Findings include flow names, queue
-  and routing configuration, and the Caller Journey Map lists claimed phone
+  and routing configuration, and the Customer Journey Map lists claimed phone
   numbers in full. Treat generated reports as sensitive and store them
   accordingly.
 

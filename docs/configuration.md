@@ -299,9 +299,9 @@ output:
   format: ["html", "json", "csv", "asff"]
   directory: "/var/reports/connect-assessments"
 
-# Caller journey scoring tuning (path discovery; does not change HTML map entries)
+# Customer journey tuning (path bounds affect scoring only; the lookback window also affects map entries)
 journey_map:
-  max_paths_per_did: 200     # Max paths per phone number (reduce for speed)
+  max_paths_per_did: 200     # Max paths per entry point (reduce for speed)
   max_depth: 50              # Max DFS depth per path
   traffic_lookback_days: 30  # Usage window in days, 1-34 (API limit: under 35)
 ```
@@ -351,9 +351,13 @@ says its dormant labels are reachability-only.
 
 The HTML Customer Journey Map renders every discovered entry point — phone,
 SMS, and WhatsApp numbers, email addresses, and observed entry flows — that
-reaches an available contact flow. It has no `top_n` setting. The
-`journey_map` values above control the separate journey-scoring pipeline and its
-findings. That pipeline performs bounded static enumeration, not exhaustive
+reaches an available contact flow. An instance contributes entries only when it
+has at least one claimed phone number and its `ListPhoneNumbersV2` and voice
+`ListFlowAssociations` lookups succeed; an email-only or chat-only instance has
+no map entries. The map has no `top_n` setting. `max_paths_per_did` and
+`max_depth` control only the separate journey-scoring pipeline and its findings.
+`traffic_lookback_days` also changes the map, because it decides which observed
+entry flows are discovered. That pipeline performs bounded static enumeration, not exhaustive
 runtime exploration: it uses depth 50 and 200 paths per entry point by default,
 with a fixed 5,000-path cap per instance. Cycle edges are pruned without reducing
 static structural reachability; reached caps, dynamic targets, and unresolved
@@ -363,7 +367,7 @@ flow references mark enumeration incomplete.
 
 ### Required Fields
 
-Each entry under `checks:` is keyed by a canonical ID from the 64-control
+Each entry under `checks:` is keyed by a canonical ID from the 68-control
 catalog. The two documented legacy aliases are accepted as keys and normalized
 before selection. There is no separate `check_id` field.
 
@@ -393,7 +397,7 @@ Local validation covers:
 - `enable_rate_limiting` and `parallel_execution` must be booleans; `log_level`
   must be `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`.
 - Pillars, severities, and output formats must be known values.
-- `--checks` / `--exclude-checks` IDs must exist in the unified 64-control
+- `--checks` / `--exclude-checks` IDs must exist in the unified 68-control
   catalog (see `--list-checks`). Canonical IDs and the two backward-compatible
   aliases are accepted. Selection uses AND semantics, and at least one control
   must remain after `--pillars`, `--severity`, `--checks`, `--exclude-checks`,
@@ -450,6 +454,7 @@ configuration (shown even when validation fails):
 amazon-connect-assessment --config config/assessment_config.yaml --show-config
 ```
 
-Configuration loading itself does not log. Add `-vv` to an assessment run to
-see check-registration details, such as warnings for unknown or unsupported
-`checks:` entries.
+Configuration loading logs warnings, such as for a deprecated `resilience`
+pillar name, and check registration warns about unknown or unsupported
+`checks:` entries. Both are printed at the default log level; add `-vv` for
+debug detail.

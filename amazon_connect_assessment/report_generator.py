@@ -1183,7 +1183,7 @@ class ReportGenerator:
         }
 
     # ------------------------------------------------------------------
-    # Caller Journey Map template helpers
+    # Customer Journey Map template helpers
     # ------------------------------------------------------------------
 
     @staticmethod

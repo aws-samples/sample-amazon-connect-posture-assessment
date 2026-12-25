@@ -1,5 +1,5 @@
 """
-Super-graph construction for Caller Journey Mapping.
+Super-graph construction for Customer Journey Mapping.
 
 Stitches individual ContactFlowGraphs together at transfer/module-invoke
 boundaries to form a single instance-wide directed graph.

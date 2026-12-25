@@ -25,10 +25,10 @@ This document identifies the security boundaries, trust zones, threat actors, at
 The Amazon Connect Customer Posture Assessment Tool is a **read-oriented** assessment tool that:
 - Runs as a CLI process on a user's workstation, AWS CloudShell, or a CI runner
 - Authenticates to AWS using existing credentials (profile, role assumption, or environment variables)
-- Uses read-only `List`, `Get`, and `Describe` operations, plus `cloudtrail:LookupEvents`, against Amazon Connect Customer and supporting services
+- Uses read-only `List`, `Get`, `Describe`, and `Search` operations, plus `cloudtrail:LookupEvents` and `budgets:ViewBudget`, against Amazon Connect Customer and supporting services
 - Produces HTML/JSON/CSV/ASFF reports on the local filesystem
 - Optionally (`--s3-output`) creates or hardens the selected S3 report bucket and uploads reports
-- Never modifies, creates, or deletes any AWS resource it assesses
+- Never modifies, creates, or deletes any AWS resource it assesses, except a bucket named with `--s3-bucket` that is itself in scope (see below)
 
 The consequential opt-in write path is `--s3-output`. It may create the selected
 bucket (by default `amazon-connect-assessment-report-<account-id>`), and it also
@@ -47,8 +47,8 @@ resolved, the default name falls back to
 | Zone | Description | Trust level |
 |---|---|---|
 | **Z1 — Execution host** | The workstation, CloudShell, or CI runner running the CLI. Has access to AWS credentials, the local filesystem, and report output. | Fully trusted |
-| **Z2 — AWS APIs** | Amazon Connect Customer, IAM/STS, CloudTrail, CloudWatch, KMS, Lambda, S3, Lex, Connect AI agents (formerly Amazon Q in Connect), Bedrock, and Service Quotas. Data source and (for `--s3-output`) report sink. | Trusted (authenticated, TLS) |
-| **Z3 — Generated reports** | HTML files with embedded JavaScript, plus JSON/CSV/ASFF. Opened directly in a browser or shared. Contain configuration detail, and the HTML and JSON Caller Journey Map data includes claimed phone numbers in full. | Untrusted content (flow names/parameters from AWS could contain payloads); sensitive |
+| **Z2 — AWS APIs** | Amazon Connect Customer, IAM/STS, CloudTrail, CloudWatch and CloudWatch Logs, KMS, Lambda, S3, Lex, Connect AI agents (formerly Amazon Q in Connect), Bedrock, Service Quotas, Cost Explorer, and AWS Budgets. Data source and (for `--s3-output`) report sink. | Trusted (authenticated, TLS) |
+| **Z3 — Generated reports** | HTML files with embedded JavaScript, plus JSON/CSV/ASFF. Opened directly in a browser or shared. Contain configuration detail, and the HTML and JSON Customer Journey Map data includes every entry point in full: claimed phone, SMS, and WhatsApp numbers and inbound email addresses. | Untrusted content (flow names/parameters from AWS could contain payloads); sensitive |
 | **Z4 — Contact flow content** | JSON retrieved from the assessed AWS account. Parsed and traversed by the tool. | Untrusted (customer-controlled, potentially adversarial) |
 
 ---
@@ -69,8 +69,8 @@ resolved, the default name falls back to
 
 | Threat | Category | Risk | Mitigation |
 |---|---|---|---|
-| Deeply nested or circular flow graphs cause stack overflow | Denial of Service | High | All graph traversal is **iterative** (explicit stack), never recursive. Static path enumeration is bounded by default at depth 50 and 200 paths per phone number (configurable through `journey_map.max_depth` and `journey_map.max_paths_per_did`), and by fixed caps of 5,000 paths per instance and 100,000 steps per entry point. Path-local cycle edges are pruned without preventing the separate structural closure from reaching every statically resolvable node. |
-| Combinatorial explosion from highly branching flows | Denial of Service | Medium | Depth, per-number path, per-instance path, and step caps bound path enumeration. A reached cap, dynamic target, or unresolved cross-flow reference marks enumeration incomplete; clean partial evidence is not treated as exhaustive proof. |
+| Deeply nested or circular flow graphs cause stack overflow | Denial of Service | High | All graph traversal is **iterative** (explicit stack), never recursive. Static path enumeration is bounded by default at depth 50 and 200 paths per entry point (configurable through `journey_map.max_depth` and `journey_map.max_paths_per_did`), and by fixed caps of 5,000 paths per instance and 100,000 steps per entry point. Path-local cycle edges are pruned without preventing the separate structural closure from reaching every statically resolvable node. |
+| Combinatorial explosion from highly branching flows | Denial of Service | Medium | Depth, per-entry-point path, per-instance path, and step caps bound path enumeration. A reached cap, dynamic target, or unresolved cross-flow reference marks enumeration incomplete; clean partial evidence is not treated as exhaustive proof. |
 | Adversarial flow parameters crafted for XSS in reports | Elevation of Privilege | Medium | The static report shell HTML-escapes its title and pins the inline bundle with a CSP hash, assessment data is serialized into a script-safe JSON island, React renders ordinary strings as text, and markdown disables raw HTML. |
 | Malformed flow JSON crashes the parser | Denial of Service | Low | Parser validates input type, skips non-dict actions gracefully, and uses `.get()` with defaults throughout. |
 | Dynamic attribute references used to confuse graph analysis | Spoofing | Low | Dynamic references are detected and recorded in `dynamic_references` — never followed as if they were static edges. |
@@ -92,7 +92,7 @@ resolved, the default name falls back to
 | XSS in HTML report via injected flow names or parameters | Elevation of Privilege | Medium | Shell placeholder escaping and CSP script hash, script-safe JSON encoding, React text rendering, and raw-HTML-disabled markdown protect all assessment values. |
 | Local report file accessible to unauthorized users | Information Disclosure | Medium | HTML, JSON, and CSV reports are created owner-only (`0o600`). ASFF output and the output directory are created with the process umask (commonly world-readable). Restrict the output directory or umask on shared hosts. |
 | Report tampering after generation | Tampering | Low | Reports are static, point-in-time snapshots with no integrity protection (see [Recommendations](#recommendations-for-future-hardening)). Security Hub CSPM import validates only the ASFF schema; it cannot detect a modified report. |
-| Phone numbers disclosed through shared reports | Information Disclosure | Medium | Caller Journey Map entries carry claimed phone numbers unmasked in the HTML and JSON reports; only some finding text masks them. Treat reports as sensitive and share them only with people entitled to that configuration. |
+| Phone numbers and email addresses disclosed through shared reports | Information Disclosure | Medium | Customer Journey Map entries carry claimed phone, SMS, and WhatsApp numbers and inbound email addresses unmasked in the HTML and JSON reports; only some finding text masks them. Treat reports as sensitive and share them only with people entitled to that configuration. |
 
 ### AS-4: S3 report publishing (`--s3-output`)
 
@@ -112,8 +112,8 @@ resolved, the default name falls back to
 | **Spoofing** | Credential misuse; bucket-name takeover | Same-account read-only customer-managed policy; `head_bucket` reachability check before upload (owner not verified) |
 | **Tampering** | Adversarial flow content | Iterative bounded parsing; Script-safe JSON and React text rendering |
 | **Repudiation** | Assessment actions not auditable | Verify CloudTrail coverage for the relevant API events and account; event recording depends on event type and trail configuration |
-| **Information Disclosure** | Credential leakage; public report bucket; phone numbers in reports | No credentials in logs/reports; Block Public Access + SSE on report bucket; owner-only HTML/JSON/CSV files (ASFF uses the umask) |
-| **Denial of Service** | Graph explosion | Bounded path enumeration (default depth 50 and 200 paths per number; fixed 5,000 paths per instance) |
+| **Information Disclosure** | Credential leakage; public report bucket; phone numbers and email addresses in reports | No credentials in logs/reports; Block Public Access + SSE on report bucket; owner-only HTML/JSON/CSV files (ASFF uses the umask) |
+| **Denial of Service** | Graph explosion | Bounded path enumeration (default depth 50 and 200 paths per entry point; fixed 5,000 paths per instance) |
 | **Elevation of Privilege** | XSS in reports; over-broad IAM | Script-safe JSON and React text rendering; customer-managed read-only policy, with optional S3 writes granted separately for the report bucket |
 
 CloudTrail [event selectors](https://docs.aws.amazon.com/awscloudtrail/latest/APIReference/API_EventSelector.html)
@@ -201,4 +201,4 @@ assume every assessment API call appears in the configured trail.
 6. **Implement output size limits on report generation** — guard against reports exceeding reasonable sizes from extremely large accounts
 7. **Pass `ExpectedBucketOwner` on S3 publishing calls** — so `--s3-output` refuses a bucket owned by another account
 8. **Create ASFF output owner-only (`0o600`)** — match the HTML, JSON, and CSV writers
-9. **Optionally mask phone numbers in Caller Journey Map data** — for reports shared outside the operating team
+9. **Optionally mask phone numbers and email addresses in Customer Journey Map data** — for reports shared outside the operating team

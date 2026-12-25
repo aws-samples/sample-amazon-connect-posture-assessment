@@ -1,5 +1,5 @@
 """
-Tests for the phone-number-driven Caller Journey Map pipeline.
+Tests for the Customer Journey Map pipeline.
 
 The pipeline must:
   * emit one entry per (instance, DID/toll-free) pair with a

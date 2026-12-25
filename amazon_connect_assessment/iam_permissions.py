@@ -262,7 +262,7 @@ POLICY_STATEMENTS: List[Dict[str, object]] = [
             "connect:DescribeContactFlowModule",
             "connect:DescribeInstanceAttribute",
             # Resolves which contact flow each phone number is actually
-            # assigned to, for the Caller Journey Map. ListPhoneNumbersV2's
+            # assigned to, for the Customer Journey Map. ListPhoneNumbersV2's
             # TargetArn is documented as the instance/TDG ARN a number is
             # claimed to, not the flow it's assigned to in the console —
             # ListFlowAssociations is the API that reflects that field.
@@ -370,7 +370,7 @@ REQUIRED_PERMISSIONS: List[str] = [
     # V2 API exclusively — a role with only the V1 permission would pass
     # this smoke test while the Journey Map silently produced nothing.
     "connect:ListPhoneNumbersV2",
-    # Resolves phone-number-to-flow assignment for the Caller Journey Map;
+    # Resolves phone-number-to-flow assignment for the Customer Journey Map;
     # a role missing this would pass every other Connect probe and still
     # see the Journey Map silently produce nothing.
     "connect:ListFlowAssociations",

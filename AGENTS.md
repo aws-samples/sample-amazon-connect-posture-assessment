@@ -4,7 +4,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 ## Project overview
 
-Amazon Connect Customer Posture Assessment Tool — evaluates Amazon Connect Customer deployments using checks informed by AWS Well-Architected best practices. Checks span 5 pillars (Reliability, Security, Cost Optimization, Performance Efficiency, Operational Excellence). Runs as a CLI. Assessment operations are read-oriented by default; the opt-in `--s3-output` path creates/hardens an S3 report bucket and uploads generated reports. The HTML report also includes a phone-number-driven Caller Journey Map section, and `AssessmentEngine._compute_journey_findings()` invokes the deeper `journey/` scoring pipeline.
+Amazon Connect Customer Posture Assessment Tool — evaluates Amazon Connect Customer deployments using checks informed by AWS Well-Architected best practices. Checks span 5 pillars (Reliability, Security, Cost Optimization, Performance Efficiency, Operational Excellence). Runs as a CLI. Assessment operations are read-oriented by default; the opt-in `--s3-output` path creates/hardens an S3 report bucket and uploads generated reports. The HTML report also includes a Customer Journey Map section covering entry points on every channel, and `AssessmentEngine._compute_journey_findings()` invokes the deeper `journey/` scoring pipeline.
 
 ## Build and test
 
@@ -64,7 +64,7 @@ Key modules:
 
 1. Subclass `BaseCheck` in the appropriate `checks/<domain>_checks.py`, implement `execute(context: CheckContext) -> Finding`.
 2. Add it to that module's `register_*()` function, which is already wired into `registration.py`.
-3. Add the canonical record to `checks/control_registry.py` first. The executor's `pillar` and `severity` must equal the catalog defaults, and the catalog `executor_key` must equal the class's fully qualified `module.ClassName`; catalog hydration rejects mismatches. If the check requires parsed contact flow content, register it behind `skip_flow_analysis` in `registration.py` — otherwise hydration fails with a coverage mismatch under `--skip-flow-analysis`. `res-hardcoded-routing-001` is explicitly unregistered when flow analysis is skipped. Note: the report's Caller Journey Map has a separate skip check in `AssessmentEngine._compute_journey_map()`; keep CLI/config plumbing aligned if you change that behavior.
+3. Add the canonical record to `checks/control_registry.py` first. The executor's `pillar` and `severity` must equal the catalog defaults, and the catalog `executor_key` must equal the class's fully qualified `module.ClassName`; catalog hydration rejects mismatches. If the check requires parsed contact flow content, register it behind `skip_flow_analysis` in `registration.py` — otherwise hydration fails with a coverage mismatch under `--skip-flow-analysis`. `res-hardcoded-routing-001` is explicitly unregistered when flow analysis is skipped. Note: the report's Customer Journey Map has a separate skip check in `AssessmentEngine._compute_journey_map()`; keep CLI/config plumbing aligned if you change that behavior.
 4. Add a test under `tests/` (suite uses `moto` to mock AWS).
 5. After adding or updating a check (including its name, description, or finding text), regenerate the sample report with `python scripts/generate_sample_report.py`, then refresh the documentation screenshots with `python scripts/capture_screenshots.py` (needs `pip install -e ".[screenshots]"` and `playwright install chromium`). Commit the updated `examples/sample_assessment_report.html` and `docs/images/*.png` with the check change.
 6. Update `docs/check-catalog.md` (row, counts, and Generative AI index if relevant) and every count in `README.md` and `docs/README.md`. See [Keeping documentation consistent](#keeping-documentation-consistent).
@@ -101,7 +101,7 @@ Documentation is part of the change, not a follow-up. Every PR that changes beha
 
 - Python 3.12+. Ruff (lint + format, replaces black/isort/flake8), 100-char lines. mypy is configured with `disallow_untyped_defs`, but `ignore_errors = true` is currently set as a baseline.
 - Comments only when the WHY is non-obvious.
-- **Iterative algorithms only — no recursion** for graph traversal (Python stack limits). Traversal is bounded: `max_depth=50` and `max_paths_per_entry=200` (defaults, configurable via `journey_map`), plus fixed `MAX_TOTAL_PATHS=5000` per instance and `MAX_STEPS_PER_ENTRY=100_000`.
+- **Iterative algorithms only — no recursion** for graph traversal (Python stack limits). Traversal is bounded: `max_depth=50` and 200 paths per entry point (defaults, configurable via `journey_map.max_depth` and `journey_map.max_paths_per_did`), plus fixed `MAX_TOTAL_PATHS=5000` per instance and `MAX_STEPS_PER_ENTRY=100_000`.
 - Security-conscious: validate user-controlled identifiers against regex before use; subprocess calls use list form, never `shell=True`; `@@NAME@@` placeholder values are HTML-escaped during report shell substitution (except the explicitly raw asset placeholders), and report data reaches the page only as the escaped JSON data island rendered as text by the Cloudscape UI (the only injected HTML is XSS-safe server-rendered markdown); any future file-serving path should resolve paths and check `is_relative_to()` before serving.
 
 ## Working style preferences

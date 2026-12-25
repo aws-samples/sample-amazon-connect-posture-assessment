@@ -302,7 +302,7 @@ class AssessmentSummary:
     not_applicable_checks: int = 0
     # ``total_checks`` remains the backward-compatible total number of
     # check-like results in ``findings``. These fields make the two sources
-    # explicit: registry checks and Caller Journey findings.
+    # explicit: registry checks and Customer Journey findings.
     registered_checks: Optional[int] = None
     journey_findings: int = 0
     # Disposition-aware counts are additive so legacy constructors remain valid.
@@ -337,7 +337,7 @@ class AssessmentResult:
     Contains all findings, metadata, and summary information from
     a complete assessment run across one or more Connect instances.
 
-    ``journey_map_entries`` powers the Caller Journey Map section of the
+    ``journey_map_entries`` powers the Customer Journey Map section of the
     HTML report. It's a **phone-number-driven** view: one entry per
     (instance, DID/toll-free) pair with a flow association (resolved
     via ``connect:ListFlowAssociations`` — see
@@ -375,7 +375,7 @@ class AssessmentResult:
     metadata: AssessmentMetadata
     execution_errors: List[str] = field(default_factory=list)
     journey_map_entries: List[Dict[str, Any]] = field(default_factory=list)
-    # ``journey_map_status`` explains why the Caller Journey Map section
+    # ``journey_map_status`` explains why the Customer Journey Map section
     # is empty when it is. Never populated when ``journey_map_entries``
     # is non-empty. Shape: ``{"reason": <slug>, "message":
     # <plain-English>, "hint": <what to change to see the map>}``.

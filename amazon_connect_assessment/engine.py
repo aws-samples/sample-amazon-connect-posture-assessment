@@ -76,7 +76,7 @@ def _journey_entry_label(target: Dict[str, Any]) -> str:
 
 class _AccessDeniedListingPhoneNumbers(Exception):
     """
-    Internal sentinel for the Caller Journey Map pipeline. Raised by
+    Internal sentinel for the Customer Journey Map pipeline. Raised by
     :meth:`AssessmentEngine._list_phone_numbers_for_instance` when the
     ListPhoneNumbersV2 call is rejected as unauthorized. The empty-state
     diagnostic distinguishes this from other listing errors so it can
@@ -86,7 +86,7 @@ class _AccessDeniedListingPhoneNumbers(Exception):
 
 class _AccessDeniedListingFlowAssociations(Exception):
     """
-    Internal sentinel for the Caller Journey Map pipeline. Raised by
+    Internal sentinel for the Customer Journey Map pipeline. Raised by
     :meth:`AssessmentEngine._list_flow_associations_for_instance` when the
     ListFlowAssociations call is rejected as unauthorized. Kept distinct
     from :class:`_AccessDeniedListingPhoneNumbers` because it names a
@@ -368,7 +368,7 @@ class AssessmentEngine:
                     self.logger.error(error_msg)
                     self._execution_errors.append(error_msg)
 
-            # Caller Journey Mapping findings (journey-sec-001,
+            # Customer Journey Mapping findings (journey-sec-001,
             # journey-cost-001, journey-res-001, journey-scope-001). This
             # is a separate pipeline from the check registry — it stitches
             # per-flow graphs into an instance-wide super-graph, enumerates
@@ -421,8 +421,9 @@ class AssessmentEngine:
                 except Exception as e:
                     self.logger.debug(f"Could not extract region from instance ARN: {str(e)}")
 
-            # Build the Caller Journey Map — one entry per inbound phone
-            # number that targets a contact flow. Runs after checks so
+            # Build the Customer Journey Map — one entry per entry point
+            # (phone number, SMS, WhatsApp, email, or observed flow) that
+            # targets a contact flow. Runs after checks so
             # anything the checks fetched (phone-number caches, etc.)
             # is available. Never fails the assessment on its own
             # errors.
@@ -622,7 +623,7 @@ class AssessmentEngine:
 
     def _compute_journey_findings(self, instances: List[ConnectInstance]) -> List[Finding]:
         """
-        Run the Caller Journey Mapping pipeline and return its findings.
+        Run the Customer Journey Mapping pipeline and return its findings.
 
         This is the wiring that was missing entirely: ``journey.
         run_journey_mapping()`` builds a per-instance super-graph, walks
@@ -884,16 +885,20 @@ class AssessmentEngine:
         self, instances: List[ConnectInstance]
     ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, str]]]:
         """
-        Build the Caller Journey Map entries the HTML report renders.
+        Build the Customer Journey Map entries the HTML report renders.
 
-        This is a **phone-number-first** view: we only surface flows
-        that a real DID or toll-free number actually terminates on.
-        Rationale: those are the flows a caller can reach from outside,
-        so those are the flows worth walking through when reviewing
-        the customer experience. Flows that exist in the instance but
-        aren't wired to any inbound number (subflows, test flows,
-        internal transfer targets, AWS-provided defaults) are
-        deliberately excluded — they're not entry points.
+        This is an **entry-point-first** view: we only surface flows a
+        customer can reach from outside — the flow a claimed phone
+        number terminates on, plus the SMS, WhatsApp, email, and
+        observed entry flows that journey discovery finds (see
+        ``_journey_map_targets``). Flows that exist in the instance but
+        are not an entry point (subflows, test flows, internal transfer
+        targets, AWS-provided defaults) are deliberately excluded.
+
+        Non-voice entry points are added per instance only after that
+        instance's phone numbers and voice flow associations are listed, so
+        an instance with no claimed number (or a failed lookup) contributes
+        no entries, even if it has email or chat entry points.
 
         Flow association is resolved via ``connect:ListFlowAssociations``
         across every phone-number resource type it supports (voice, SMS,
@@ -974,7 +979,7 @@ class AssessmentEngine:
             return [], {
                 "reason": "skipped_by_config",
                 "message": (
-                    "The Caller Journey Map was skipped because "
+                    "The Customer Journey Map was skipped because "
                     "`skip_flow_analysis` is set in your run "
                     "configuration."
                 ),
@@ -991,7 +996,7 @@ class AssessmentEngine:
                 "message": (
                     "No Amazon Connect instances were discovered in "
                     "this account/region, so there is nothing to draw "
-                    "a caller journey for."
+                    "a customer journey for."
                 ),
                 "hint": (
                     "Verify the AWS credentials and region point to "
@@ -1579,9 +1584,9 @@ class AssessmentEngine:
             return {
                 "reason": "list_phone_numbers_denied",
                 "message": (
-                    "The Caller Journey Map is phone-number driven — "
-                    "it walks the flow each DID or toll-free number "
-                    "terminates on. The tool couldn't list phone "
+                    "The Customer Journey Map starts from your entry "
+                    "points, including the flow each DID or toll-free "
+                    "number terminates on. The tool couldn't list phone "
                     "numbers or their flow assignments on your "
                     f"instance because `{list_denied_permission}` "
                     "isn't permitted for the assessing IAM role."
@@ -1596,9 +1601,9 @@ class AssessmentEngine:
             return {
                 "reason": "list_phone_numbers_error",
                 "message": (
-                    "The Caller Journey Map is phone-number driven, "
-                    "and the tool hit an error listing phone numbers "
-                    "on every instance."
+                    "The Customer Journey Map starts from your entry "
+                    "points, including phone numbers, and the tool hit "
+                    "an error listing phone numbers on every instance."
                 ),
                 "hint": ("First error observed: " + list_error_first),
             }

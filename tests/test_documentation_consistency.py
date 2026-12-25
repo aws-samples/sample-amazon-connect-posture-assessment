@@ -281,11 +281,11 @@ def test_public_documentation_describes_bounded_and_safe_runtime_contracts():
     )
     required_phrases = {
         "depth 50",
-        "200 paths per phone number",
+        "200 paths per entry point",
         "5,000 paths per instance",
         "exact token is `Escalation`",
         "res-hardcoded-routing-001",
-        "`List`, `Get`, and `Describe`",
+        "`List`, `Get`, `Describe`, and `Search`",
         "`cloudtrail:LookupEvents`",
         "existing selected bucket",
         "legacy Jinja syntax",

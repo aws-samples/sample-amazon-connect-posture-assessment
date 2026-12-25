@@ -288,7 +288,7 @@ class ParallelAssessmentEngine(AssessmentEngine):
                     f"Completed batch {batch_num}/{len(batches)} with {len(batch_findings)} findings"
                 )
 
-        # Caller Journey Mapping findings — same pipeline as the sequential
+        # Customer Journey Mapping findings — same pipeline as the sequential
         # engine's _compute_journey_findings (inherited from
         # AssessmentEngine). Journey mapping does its own per-instance work
         # and internal error handling, so it's run once here rather than

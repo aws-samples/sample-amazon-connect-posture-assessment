@@ -133,10 +133,11 @@ the same controls.
 
 ### "No Connect instances found" / `InstanceSummaryList: []`
 
-Credentials work but no instances are returned. The log shows `No Connect
-instances found`, and the report's Caller Journey Map says `No Amazon Connect
+Credentials work but no instances are returned. The log shows `Discovered 0
+Connect instances` (the parallel engine, the default, also logs `No Connect
+instances found`), and the report's Customer Journey Map says `No Amazon Connect
 instances were discovered in this account/region, so there is nothing to draw
-a caller journey for.`
+a customer journey for.`
 
 1. **Wrong region** — Amazon Connect Customer instances are region-specific. Confirm with the [AWS CLI `connect list-instances` command](https://docs.aws.amazon.com/cli/latest/reference/connect/list-instances.html):
    ```bash
@@ -162,9 +163,18 @@ The read-only artifacts are kept in sync with the canonical permission
 catalog in `amazon_connect_assessment/iam_permissions.py` (the JSON file is
 generated from it — see that module's docstring to add a permission).
 
-### Assessment produces findings but the HTML report is empty
+### `Report UI bundle not found` / `Could not find report template`
 
-The report generator could not find the pre-built Cloudscape application bundle or its thin HTML shell. Ensure the package is installed correctly:
+The report generator could not find the pre-built Cloudscape application bundle
+or its thin HTML shell, so no report is written and the run exits with code 1
+after logging one of these errors:
+
+```text
+Assessment failed: Report UI bundle not found: <path>. Rebuild it with `npm ci && npm run build` in frontend/.
+Assessment failed: Could not find report template at <path>
+```
+
+Ensure the package is installed correctly:
 
 ```bash
 pip install -e .

@@ -39,14 +39,15 @@ enabled_severities:
   - 'medium'
   - 'low'
 
-# Caller Journey Map — visualization of the contact flows callers can reach.
-# Runs after checks complete and renders one customer-experience Mermaid
-# diagram per flow-bound phone number in the HTML report. Skipped entirely
-# when --skip-flow-analysis is set. (There is no top-N / metric ranking:
-# every flow an inbound number targets is rendered.)
+# Customer Journey Map — visualization of the contact flows callers can reach.
+# Runs after checks complete and renders one diagram per entry point (phone,
+# SMS, WhatsApp, email, or observed flow) that targets a contact flow, for
+# instances with at least one claimed phone number. Skipped entirely when
+# --skip-flow-analysis is set. (There is no top-N / metric ranking.)
 journey_map:
   # Path-enumeration knobs. NOTE: these are read only by the journey-scoring
-  # pipeline (run_journey_mapping). They do not affect the rendered map above.
+  # pipeline (run_journey_mapping). They do not affect the rendered map above;
+  # traffic_lookback_days below does, through observed entry flows.
   max_paths_per_did: 200
   max_depth: 50
   # Days of connect:GetMetricDataV2 history used to see which channels
