@@ -1182,7 +1182,7 @@ class CrossRegionInferenceAvailabilityCheck(BaseCheck):
         super().__init__(
             check_id="ai-ops-cross-region-001",
             name="Bedrock Cross-Region Inference Availability",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.LOW,
             description=(
                 "For a Connect instance with a Q assistant integration, reports the regional "

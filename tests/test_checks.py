@@ -51,22 +51,22 @@ class TestCheckRegistry:
         security_check.pillar = Pillar.SECURITY
         security_check.severity = Severity.HIGH
 
-        resilience_check = Mock()
-        resilience_check.check_id = "resilience-001"
-        resilience_check.pillar = Pillar.RESILIENCE
-        resilience_check.severity = Severity.MEDIUM
+        reliability_check = Mock()
+        reliability_check.check_id = "reliability-001"
+        reliability_check.pillar = Pillar.RELIABILITY
+        reliability_check.severity = Severity.MEDIUM
 
         check_registry.register_check(security_check)
-        check_registry.register_check(resilience_check)
+        check_registry.register_check(reliability_check)
 
         security_checks = check_registry.get_checks_by_pillar(Pillar.SECURITY)
-        resilience_checks = check_registry.get_checks_by_pillar(Pillar.RESILIENCE)
+        reliability_checks = check_registry.get_checks_by_pillar(Pillar.RELIABILITY)
         cost_checks = check_registry.get_checks_by_pillar(Pillar.COST_OPTIMIZATION)
 
         assert len(security_checks) == 1
         assert security_checks[0] == security_check
-        assert len(resilience_checks) == 1
-        assert resilience_checks[0] == resilience_check
+        assert len(reliability_checks) == 1
+        assert reliability_checks[0] == reliability_check
         assert len(cost_checks) == 0
 
     def test_get_checks_by_severity(self, check_registry):
@@ -110,7 +110,7 @@ class TestCheckRegistry:
 
         res_critical = Mock()
         res_critical.check_id = "res-critical"
-        res_critical.pillar = Pillar.RESILIENCE
+        res_critical.pillar = Pillar.RELIABILITY
         res_critical.severity = Severity.CRITICAL
 
         for check in [sec_critical, sec_high, res_critical]:
@@ -141,14 +141,14 @@ class TestCheckRegistry:
 
         for i in range(2):
             check = Mock()
-            check.check_id = f"resilience-{i}"
-            check.pillar = Pillar.RESILIENCE
+            check.check_id = f"reliability-{i}"
+            check.pillar = Pillar.RELIABILITY
             check.severity = Severity.MEDIUM
             check_registry.register_check(check)
 
         counts = check_registry.get_pillar_counts()
         assert counts[Pillar.SECURITY] == 3
-        assert counts[Pillar.RESILIENCE] == 2
+        assert counts[Pillar.RELIABILITY] == 2
         assert counts.get(Pillar.COST_OPTIMIZATION, 0) == 0
 
     def test_severity_counts(self, check_registry):

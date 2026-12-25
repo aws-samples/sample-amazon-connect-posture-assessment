@@ -209,7 +209,7 @@ class TestAssessmentConfig:
         """Test AssessmentConfig creation from dictionary."""
         data = {
             "global_settings": {"timeout": 600, "max_retry_attempts": 5},
-            "enabled_pillars": ["security", "resilience"],
+            "enabled_pillars": ["security", "reliability"],
             "enabled_severities": ["critical", "high"],
             "checks": {
                 "check-1": {
@@ -225,7 +225,7 @@ class TestAssessmentConfig:
         config = AssessmentConfig.from_dict(data)
 
         assert config.global_settings == {"timeout": 600, "max_retry_attempts": 5}
-        assert config.enabled_pillars == [Pillar.SECURITY, Pillar.RESILIENCE]
+        assert config.enabled_pillars == [Pillar.SECURITY, Pillar.RELIABILITY]
         assert config.enabled_severities == [Severity.CRITICAL, Severity.HIGH]
         assert len(config.check_configs) == 2
         assert config.check_configs["check-1"].enabled is True

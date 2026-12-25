@@ -93,7 +93,9 @@ UTC `Z` timestamps, and generated filename timestamps use UTC
 
 Each `findings` item includes:
 
-- `check_id`, `check_name`, `pillar`, `severity`, `status`, and `disposition`;
+- `check_id`, `check_name`, `pillar` (`reliability`, `security`, `cost_optimization`,
+  `operational_excellence`, or `performance_efficiency`; releases before the
+  Reliability rename wrote `resilience`), `severity`, `status`, and `disposition`;
 - `instance_id`, `resource_id`, and `resource_type`;
 - `description`, `remediation`, `structured_remediation`, and `evidence`;
 - `score_classification` and `timestamp`;

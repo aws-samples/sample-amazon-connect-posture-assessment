@@ -24,9 +24,14 @@ class TestEnumerations:
 
     def test_pillar_values(self):
         """Test Pillar enumeration values."""
-        assert Pillar.RESILIENCE.value == "resilience"
+        assert Pillar.RELIABILITY.value == "reliability"
         assert Pillar.SECURITY.value == "security"
         assert Pillar.COST_OPTIMIZATION.value == "cost_optimization"
+
+    def test_legacy_resilience_pillar_resolves_to_reliability(self):
+        """Saved reports and configs from before the rename still load."""
+        assert Pillar("resilience") is Pillar.RELIABILITY
+        assert Pillar("Resilience") is Pillar.RELIABILITY
 
     def test_severity_values(self):
         """Test Severity enumeration values."""
@@ -82,7 +87,7 @@ class TestFinding:
         finding = Finding(
             check_id="test-002",
             check_name="Test Check",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.MEDIUM,
             status=CheckStatus.FAIL,
             resource_id="resource-456",

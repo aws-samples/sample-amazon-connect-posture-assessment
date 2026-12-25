@@ -52,12 +52,12 @@ class TestPostureRoadmap:
 
     def test_half_pass_is_intermediate(self):
         findings = [
-            _make_finding(Pillar.RESILIENCE, Severity.HIGH, CheckStatus.PASS),
-            _make_finding(Pillar.RESILIENCE, Severity.HIGH, CheckStatus.FAIL),
+            _make_finding(Pillar.RELIABILITY, Severity.HIGH, CheckStatus.PASS),
+            _make_finding(Pillar.RELIABILITY, Severity.HIGH, CheckStatus.FAIL),
         ]
         roadmap = generate_posture_roadmap(findings)
-        assert roadmap["resilience"].maturity_level == "Intermediate"
-        assert roadmap["resilience"].pass_rate == 50.0
+        assert roadmap["reliability"].maturity_level == "Intermediate"
+        assert roadmap["reliability"].pass_rate == 50.0
 
     def test_mostly_fail_is_basic(self):
         findings = [
@@ -84,21 +84,21 @@ class TestPostureRoadmap:
             _make_finding(Pillar.SECURITY, Severity.HIGH, CheckStatus.PASS),
         ]
         roadmap = generate_posture_roadmap(findings)
-        assert "resilience" not in roadmap
+        assert "reliability" not in roadmap
 
     def test_not_applicable_excluded_from_maturity(self):
         # An N/A finding must not drag the score down or inflate it —
         # otherwise the ACGR audit checks (five NOT_APPLICABLE for ~95%
-        # of instances) would collectively swamp the resilience score.
+        # of instances) would collectively swamp the reliability score.
         findings = [
-            _make_finding(Pillar.RESILIENCE, Severity.HIGH, CheckStatus.PASS),
-            _make_finding(Pillar.RESILIENCE, Severity.HIGH, CheckStatus.NOT_APPLICABLE),
-            _make_finding(Pillar.RESILIENCE, Severity.HIGH, CheckStatus.NOT_APPLICABLE),
+            _make_finding(Pillar.RELIABILITY, Severity.HIGH, CheckStatus.PASS),
+            _make_finding(Pillar.RELIABILITY, Severity.HIGH, CheckStatus.NOT_APPLICABLE),
+            _make_finding(Pillar.RELIABILITY, Severity.HIGH, CheckStatus.NOT_APPLICABLE),
         ]
         roadmap = generate_posture_roadmap(findings)
         # 1 PASS out of 1 evaluated (N/A excluded) → 100% pass rate.
-        assert roadmap["resilience"].pass_rate == 100.0
-        assert roadmap["resilience"].maturity_level == "Advanced"
+        assert roadmap["reliability"].pass_rate == 100.0
+        assert roadmap["reliability"].maturity_level == "Advanced"
 
     def test_skipped_excluded_from_maturity(self):
         # Same principle for SKIPPED: a check we couldn't evaluate must
@@ -166,7 +166,7 @@ class TestDocsGenerator:
 
         # Assert
         assert "## Security" in content
-        assert "## Resilience" in content
+        assert "## Reliability" in content
         assert "## Cost Optimization" in content
         assert "## Operational Excellence" in content
         assert "## Performance Efficiency" in content

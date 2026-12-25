@@ -68,7 +68,7 @@ EXPECTED_IDS_BY_PILLAR = {
         "sec-flow-auth-001",
         "cx-personalization-001",
     },
-    Pillar.RESILIENCE: {
+    Pillar.RELIABILITY: {
         "ai-ops-cross-region-001",
         "res-quota-config-001",
         "res-quota-headroom-001",
@@ -130,7 +130,7 @@ EXPECTED_DISPOSITIONS = {
 EXPECTED_EXECUTORS = {ExecutionSource.BASE_CHECK: 64, ExecutionSource.JOURNEY: 4}
 PILLAR_HEADINGS = {
     Pillar.SECURITY: "Security",
-    Pillar.RESILIENCE: "Resilience",
+    Pillar.RELIABILITY: "Reliability",
     Pillar.COST_OPTIMIZATION: "Cost Optimization",
     Pillar.OPERATIONAL_EXCELLENCE: "Operational Excellence",
     Pillar.PERFORMANCE_EFFICIENCY: "Performance Efficiency",

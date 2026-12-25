@@ -125,7 +125,7 @@ class TestDataProtectionCheckOriginal:
         assert f.status == CheckStatus.PASS
 
 
-# --- Resilience checks ---
+# --- Reliability checks ---
 
 
 # --- Cost optimization checks ---

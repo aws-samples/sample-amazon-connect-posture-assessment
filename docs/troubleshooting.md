@@ -122,6 +122,15 @@ aws sso login --profile my-sso-profile
 
 ## Assessment issues
 
+### The CLI warns about the `resilience` pillar
+
+`Pillar 'resilience' in --pillars is deprecated; use 'reliability' (AWS Well-Architected Reliability pillar).`
+
+`Pillar 'resilience' in enabled_pillars is deprecated; use 'reliability' (AWS Well-Architected Reliability pillar).`
+
+Use `reliability` in the command or configuration file. Both spellings select
+the same controls.
+
 ### "No Connect instances found" / `InstanceSummaryList: []`
 
 Credentials work but no instances are returned. The log shows `No Connect

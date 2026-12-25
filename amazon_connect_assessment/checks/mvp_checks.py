@@ -25,7 +25,7 @@ from .registry import CheckRegistry
 # (MultiAZ, DR, FailoverMechanism) fired on trivially-true conditions —
 # 'only one routing profile', 'no more than one queue', 'contact flows
 # should be regularly exported'. None of them detected a real problem. Real
-# resilience signal lives in resilience_advanced_checks.py (res-acgr-*,
+# Reliability signal lives in reliability_advanced_checks.py (res-acgr-*,
 # res-cloudwatch-001, res-hardcoded-routing-001) and
 # contact_flow_behavior_checks.py (res-flow-errors-001, res-flow-loops-001).
 # EncryptionConfigurationCheck (security-encryption-001) and NetworkSecurityCheck
@@ -249,13 +249,13 @@ def validate_mvp_checks() -> List[str]:
     # Check pillar coverage.
     #
     # The MVP set covers security and cost_optimization by design.
-    # Resilience-pillar checks were removed from the MVP set after
-    # user feedback that the three original resilience MVP checks
+    # Reliability-pillar checks were removed from the MVP set after
+    # user feedback that the three original resilience (now Reliability) MVP checks
     # (Multi-AZ, DR, Failover Mechanism) either flagged normal deployment
     # shapes as deficiencies or asserted things the tool cannot verify.
-    # Substantive resilience signal now lives in the res-acgr-* set and
+    # Substantive Reliability signal now lives in the res-acgr-* set and
     # the flow-content checks, which register through register_all_checks
-    # (not the MVP-only path), so resilience is intentionally absent here.
+    # (not the MVP-only path), so Reliability is intentionally absent here.
     pillars_covered = {check.pillar for check in checks}
     expected_pillars = {"security", "cost_optimization"}
     missing_pillars = expected_pillars - {pillar.value for pillar in pillars_covered}

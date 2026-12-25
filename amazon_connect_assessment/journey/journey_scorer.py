@@ -1,6 +1,6 @@
 """
 Journey scoring — evaluates each customer path for security, containment,
-resilience, and CX maturity gaps, using the rules of the channel the path
+reliability, and CX maturity gaps, using the rules of the channel the path
 entered on (see :mod:`journey.channels`).
 """
 

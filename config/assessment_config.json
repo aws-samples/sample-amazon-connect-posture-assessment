@@ -22,7 +22,7 @@
         "filename_template": "connect_assessment_{timestamp}_{account_id}"
     },
     "enabled_pillars": [
-        "resilience",
+        "reliability",
         "security",
         "cost_optimization"
     ],

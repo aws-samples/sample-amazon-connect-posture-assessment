@@ -155,7 +155,7 @@ class JourneyScore:
     has_self_service: bool = False
     self_service_actions: List[str] = field(default_factory=list)
 
-    # Resilience
+    # Reliability
     has_callback_offering: bool = False
     dead_end_count: int = 0
     consecutive_no_error_max: int = 0

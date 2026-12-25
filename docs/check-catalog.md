@@ -6,7 +6,7 @@ produces one outcome per assessed Amazon Connect Customer instance when the
 control applies to that execution path.
 
 The catalog has 23 `CONTROL`, 30 `MANUAL_REVIEW`, and 15 `INFORMATIONAL`
-records. The pillar totals are Security 23, Resilience 18, Cost Optimization 16,
+records. The pillar totals are Security 23, Reliability 18, Cost Optimization 16,
 Operational Excellence 8, and Performance Efficiency 3.
 
 Run `amazon-connect-assessment --list-checks` to see the controls selected from
@@ -173,7 +173,7 @@ instance does not evidence it. As a manual review it is non-scoring and is not
 exported to Security Hub CSPM. Earlier releases returned PASS for every identity type,
 which made a Connect-managed instance with no MFA anywhere read as reassurance.
 
-### Resilience — 18 controls
+### Reliability — 18 controls
 
 | Control ID | Name | Severity | Disposition | Executor |
 |---|---|---|---|---|
@@ -261,10 +261,10 @@ counted exactly once, in its own pillar.
 | `ai-ops-kb-sync-001` | Operational Excellence | Medium | Knowledge-base ingestion health and content lifecycle — a stale base answers confidently and wrongly |
 | `ai-ops-bedrock-logging-001` | Operational Excellence | Medium | Bedrock model-invocation logging disabled, leaving no record of what was said |
 | `ai-ops-model-cost-001` | Cost Optimization | Low | Prompt model selection against the work each prompt actually does |
-| `ai-ops-cross-region-001` | Resilience | Low | Cross-region inference profile availability for the models in use |
+| `ai-ops-cross-region-001` | Reliability | Low | Cross-region inference profile availability for the models in use |
 | `ops-acxd-handoff-001` | Operational Excellence | Low | Redacted inventory of reachable Connect handoffs, configured workspace/application/alias references, and optional feature presence |
 | `ops-acxd-escalation-001` | Operational Excellence | Medium | Manual review of reachable Agentic CX handoffs without an authored condition whose exact token is `Escalation`; this does not prove a successful escalated-to-agent runtime outcome |
-| `res-acxd-error-routing-001` | Resilience | High | Reachable Agentic CX handoffs missing idle-timeout or catch-all error routes |
+| `res-acxd-error-routing-001` | Reliability | High | Reachable Agentic CX handoffs missing idle-timeout or catch-all error routes |
 
 Run only this set:
 
@@ -316,7 +316,7 @@ succeeded or reached an agent at runtime, and human escalation depends on
 workload intent.
 `res-acxd-error-routing-001` requires `InputTimeLimitExceeded` and
 `NoMatchingError` routes. `NoMatchingCondition` is reported as the readable
-**Other outcome** branch but does not substitute for either required resilience
+**Other outcome** branch but does not substitute for either required reliability
 route.
 
 The evidence retains flow/action identity, configured field names, and raw route
@@ -346,7 +346,7 @@ they are catalog records rather than a second findings model:
 - `sec-flow-auth-001` evaluates authentication patterns under Security.
 - `cost-containment-001` evaluates self-service opportunities under Cost
   Optimization.
-- `journey-res-001` evaluates structural dead ends under Resilience.
+- `journey-res-001` evaluates structural dead ends under Reliability.
 - `journey-scope-001` inventories flows outside the phone-anchored static
   closure under Cost Optimization.
 

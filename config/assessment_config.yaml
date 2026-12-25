@@ -26,7 +26,7 @@ output:
 
 # Enabled pillars for assessment (all enabled by default)
 enabled_pillars:
-  - 'resilience'
+  - 'reliability'
   - 'security'
   - 'cost_optimization'
   - 'operational_excellence'
@@ -120,9 +120,9 @@ checks:
 
   # NOTE: resilience-multi-az-001, resilience-dr-001, and resilience-failover-001
   # were removed from the tool (they fired on trivially-true conditions and
-  # asserted things the tool cannot verify). Substantive resilience signal now
+  # asserted things the tool cannot verify). Substantive Reliability signal now
   # lives in the res-acgr-* set and the contact-flow behavior checks. See
-  # docs/check-catalog.md "Note on removed resilience checks".
+  # docs/check-catalog.md "Note on removed resilience checks" (now the Reliability pillar).
 
   # Cost optimization checks (Medium and Low priority)
   cost-unused-001:

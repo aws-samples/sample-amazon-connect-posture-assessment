@@ -71,7 +71,7 @@ def _registry_with_checks():
     reg = CheckRegistry()
     reg.register_check(_DeterministicCheck("chk-pass", CheckStatus.PASS))
     reg.register_check(
-        _DeterministicCheck("chk-fail", CheckStatus.FAIL, Pillar.RESILIENCE, Severity.HIGH)
+        _DeterministicCheck("chk-fail", CheckStatus.FAIL, Pillar.RELIABILITY, Severity.HIGH)
     )
     reg.register_check(
         _DeterministicCheck("chk-skip", CheckStatus.SKIPPED, Pillar.COST_OPTIMIZATION, Severity.LOW)

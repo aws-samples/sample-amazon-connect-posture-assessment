@@ -1,7 +1,7 @@
 """
-Advanced resilience checks (Phase 3 / Task 7).
+Advanced Reliability-pillar checks (Phase 3 / Task 7).
 
-Deep-inspection checks for Connect resilience posture:
+Deep-inspection checks for Connect reliability posture:
 
 - res-acgr-config-001         : ACGR configuration discovery (informational)
 - res-acgr-identity-001       : SAML identity required for ACGR agent failover
@@ -392,7 +392,7 @@ class ACGRConfigurationCheck(BaseCheck):
         super().__init__(
             check_id="res-acgr-config-001",
             name="Amazon Connect Global Resiliency Configuration",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             # Discovery-only. This never fails, and doesn't nag customers who
             # don't need Regional resilience (roughly 95% of deployments).
             severity=Severity.LOW,
@@ -465,7 +465,7 @@ class ACGRIdentityManagementCheck(BaseCheck):
         super().__init__(
             check_id="res-acgr-identity-001",
             name="ACGR Identity Management (SAML required)",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.HIGH,
             description=(
                 "When ACGR is configured, verifies the Connect instance uses "
@@ -582,7 +582,7 @@ class ACGRTrafficDistributionGroupStatusCheck(BaseCheck):
         super().__init__(
             check_id="res-acgr-tdg-status-001",
             name="ACGR Traffic Distribution Group Status",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.HIGH,
             description=(
                 "When ACGR is configured, verifies each traffic distribution "
@@ -711,7 +711,7 @@ class ACGRTrafficDistributionCheck(BaseCheck):
         super().__init__(
             check_id="res-acgr-traffic-dist-001",
             name="ACGR Traffic Distribution Inventory",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.HIGH,
             description=(
                 "Inventories the configured regional telephony percentages for each ACGR "
@@ -952,7 +952,7 @@ class ACGRFailoverTestCheck(BaseCheck):
         super().__init__(
             check_id="res-acgr-failover-test-001",
             name="ACGR Failover Testing Evidence",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.HIGH,
             description=(
                 "When ACGR is configured, searches the last "
@@ -1222,7 +1222,7 @@ class ACGRPhoneNumberBindingCheck(BaseCheck):
         super().__init__(
             check_id="res-acgr-numbers-001",
             name="ACGR Phone Number Binding",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.HIGH,
             description=(
                 "When ACGR is configured, verifies inbound phone numbers "
@@ -1408,7 +1408,7 @@ class CloudWatchAlarmMonitoringCheck(BaseCheck):
         super().__init__(
             check_id="res-cloudwatch-001",
             name="CloudWatch Alarm Coverage",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.HIGH,
             description=(
                 "Verifies that enabled CloudWatch metric alarms with configured actions "
@@ -1613,7 +1613,7 @@ class CarrierDiversityCheck(BaseCheck):
         super().__init__(
             check_id="res-carrier-diversity-001",
             name="Phone Number Carrier Diversity",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.MEDIUM,
             description=(
                 "Checks phone number distribution by country; flags "
@@ -1702,7 +1702,7 @@ class HardcodedRoutingCheck(BaseCheck):
         super().__init__(
             check_id="res-hardcoded-routing-001",
             name="Hardcoded Routing Configuration",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.LOW,
             description=(
                 "Notes contact flows that use literal phone numbers, queue "
@@ -1844,7 +1844,7 @@ class LambdaDependencyRiskCheck(BaseCheck):
         super().__init__(
             check_id="res-lambda-dependency-001",
             name="Lambda Error Routing Completeness",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.MEDIUM,
             description=(
                 "Checks every reachable, customer-authored Lambda call site for an explicit "
@@ -2141,8 +2141,8 @@ class LambdaDependencyRiskCheck(BaseCheck):
         )
 
 
-def register_advanced_resilience_checks(registry, *, include_flow_checks: bool = True) -> None:
-    """Register all advanced resilience checks."""
+def register_advanced_reliability_checks(registry, *, include_flow_checks: bool = True) -> None:
+    """Register all advanced Reliability-pillar checks."""
     # ACGR set — discovery + five audit sub-checks.
     registry.register_check(ACGRConfigurationCheck())
     registry.register_check(ACGRIdentityManagementCheck())
@@ -2150,7 +2150,7 @@ def register_advanced_resilience_checks(registry, *, include_flow_checks: bool =
     registry.register_check(ACGRTrafficDistributionCheck())
     registry.register_check(ACGRFailoverTestCheck())
     registry.register_check(ACGRPhoneNumberBindingCheck())
-    # Other resilience checks.
+    # Other Reliability-pillar checks.
     registry.register_check(CloudWatchAlarmMonitoringCheck())
     registry.register_check(CarrierDiversityCheck())
     registry.register_check(HardcodedRoutingCheck())

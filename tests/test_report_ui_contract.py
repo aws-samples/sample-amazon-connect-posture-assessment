@@ -152,7 +152,7 @@ def _assessment() -> AssessmentResult:
         Finding(
             check_id="RES-001",
             check_name="Queues have overflow",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.MEDIUM,
             status=CheckStatus.PASS,
             resource_id=instance.instance_id,

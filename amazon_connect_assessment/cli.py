@@ -28,7 +28,13 @@ from .aws_client_factory import AWSClientFactory
 from .checks.registry import CheckRegistry
 from .engine import AssessmentEngine
 from .logging_config import configure_aws_logging, setup_logging
-from .models import CheckStatus, FindingDisposition
+from .models import (
+    LEGACY_PILLAR_ALIASES,
+    CheckStatus,
+    FindingDisposition,
+    Pillar,
+    normalize_pillar_name,
+)
 from .report_generator import ReportGenerator
 from .score_policy import (
     FindingScoreClassification,
@@ -74,6 +80,38 @@ def non_negative_float(value: str) -> float:
     return number
 
 
+PILLAR_CHOICES = [pillar.value for pillar in Pillar]
+
+
+def _warn_legacy_pillar(name: str, source: str) -> None:
+    logging.getLogger("cli").warning(
+        "Pillar '%s' in %s is deprecated; use '%s' (AWS Well-Architected Reliability pillar).",
+        name,
+        source,
+        LEGACY_PILLAR_ALIASES[name.strip().lower()],
+    )
+
+
+def _pillar_arg(value: str) -> str:
+    """argparse type for --pillars: translate legacy pillar names to current values."""
+    if value.strip().lower() in LEGACY_PILLAR_ALIASES:
+        _warn_legacy_pillar(value, "--pillars")
+    return normalize_pillar_name(value)
+
+
+def _normalize_enabled_pillars(pillars: Any, source: str) -> Any:
+    """Translate legacy pillar names in a config list; leave other values for validation."""
+    if not isinstance(pillars, list):
+        return pillars
+    normalized = []
+    for pillar in pillars:
+        if isinstance(pillar, str) and pillar.strip().lower() in LEGACY_PILLAR_ALIASES:
+            _warn_legacy_pillar(pillar, source)
+            pillar = normalize_pillar_name(pillar)
+        normalized.append(pillar)
+    return normalized
+
+
 class ConfigurationManager:
     """
     Manages configuration loading and validation for the assessment tool.
@@ -109,6 +147,10 @@ class ConfigurationManager:
         # Apply environment variable overrides
         self._apply_env_overrides()
 
+        self.config["enabled_pillars"] = _normalize_enabled_pillars(
+            self.config.get("enabled_pillars"), source="enabled_pillars"
+        )
+
         return self.config
 
     def _get_default_config(self) -> Dict[str, Any]:
@@ -126,7 +168,7 @@ class ConfigurationManager:
                 "log_level": "INFO",
             },
             "enabled_pillars": [
-                "resilience",
+                "reliability",
                 "security",
                 "cost_optimization",
                 "operational_excellence",
@@ -352,16 +394,11 @@ class ConfigurationManager:
             )
 
         # Validate pillars
-        valid_pillars = [
-            "resilience",
-            "security",
-            "cost_optimization",
-            "operational_excellence",
-            "performance_efficiency",
-        ]
+        valid_pillars = PILLAR_CHOICES
         enabled_pillars = cfg.get("enabled_pillars") or []
         for pillar in enabled_pillars:
-            if pillar not in valid_pillars:
+            # Legacy aliases (e.g. "resilience") are accepted and normalized on load.
+            if not isinstance(pillar, str) or normalize_pillar_name(pillar) not in valid_pillars:
                 errors.append(
                     f"Invalid pillar '{pillar}'. Valid pillars: {', '.join(valid_pillars)}"
                 )
@@ -422,7 +459,7 @@ Examples:
   amazon-connect-assessment --config ./my-config.yaml --output-dir ./reports
 
   # Run assessment for specific pillars only
-  amazon-connect-assessment --pillars security resilience --severity critical high
+  amazon-connect-assessment --pillars security reliability --severity critical high
 
   # Generate multiple output formats
   amazon-connect-assessment --output-format html json csv
@@ -514,13 +551,10 @@ Configuration Files:
     assessment_group.add_argument(
         "--pillars",
         nargs="+",
-        choices=[
-            "resilience",
-            "security",
-            "cost_optimization",
-            "operational_excellence",
-            "performance_efficiency",
-        ],
+        # argparse applies ``type`` before checking ``choices``, so the legacy
+        # "resilience" name is translated to "reliability" and still accepted.
+        type=_pillar_arg,
+        choices=PILLAR_CHOICES,
         help="Pillars to assess (default: all)",
     )
     assessment_group.add_argument(
@@ -865,7 +899,9 @@ def check_registration_filters(config: Dict[str, Any]) -> Dict[str, Any]:
         severity_filter = set(enabled_severities)
 
     return {
-        "pillars": set(enabled_pillars) if enabled_pillars else None,
+        "pillars": (
+            {normalize_pillar_name(p) for p in enabled_pillars} if enabled_pillars else None
+        ),
         "severities": severity_filter,
         "check_ids": set(cli_opts["checks"]) if cli_opts.get("checks") else None,
         "exclude_check_ids": (

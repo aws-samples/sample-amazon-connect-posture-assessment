@@ -9,7 +9,7 @@ from amazon_connect_assessment.aws_client_factory import AWSClientFactory
 from amazon_connect_assessment.checks.ai_agent_security_checks import _risky_actions
 from amazon_connect_assessment.checks.registration import register_all_checks
 from amazon_connect_assessment.checks.registry import CheckRegistry
-from amazon_connect_assessment.checks.resilience_advanced_checks import (
+from amazon_connect_assessment.checks.reliability_advanced_checks import (
     ACGRConfigurationCheck,
     ACGRIdentityManagementCheck,
     ACGRPhoneNumberBindingCheck,

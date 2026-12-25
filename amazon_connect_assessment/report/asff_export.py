@@ -35,7 +35,7 @@ _STATUS_MAP = {
 _TYPE_PREFIX = "Software and Configuration Checks/AWS Well-Architected"
 _PILLAR_TYPE_MAP = {
     Pillar.SECURITY: f"{_TYPE_PREFIX}/Security",
-    Pillar.RESILIENCE: f"{_TYPE_PREFIX}/Reliability",
+    Pillar.RELIABILITY: f"{_TYPE_PREFIX}/Reliability",
     Pillar.COST_OPTIMIZATION: f"{_TYPE_PREFIX}/Cost Optimization",
     Pillar.OPERATIONAL_EXCELLENCE: f"{_TYPE_PREFIX}/Operational Excellence",
     Pillar.PERFORMANCE_EFFICIENCY: f"{_TYPE_PREFIX}/Performance Efficiency",

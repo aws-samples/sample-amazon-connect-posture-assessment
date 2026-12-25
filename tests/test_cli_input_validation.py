@@ -152,7 +152,7 @@ class TestValidateRunInputs:
     @pytest.mark.parametrize(
         "argv",
         [
-            ["--pillars", "resilience", "--checks", "security-iam-001"],
+            ["--pillars", "reliability", "--checks", "security-iam-001"],
             ["--checks", "security-iam-001", "--exclude-checks", "security-iam-001"],
         ],
     )
@@ -226,3 +226,33 @@ def test_cli_preflight_non_selection_value_error_propagates_expected_result():
     ):
         with pytest.raises(ValueError, match="catalog drift"):
             validate_run_inputs(config)
+
+
+class TestLegacyPillarAlias:
+    """The Reliability pillar was previously named "resilience"; old inputs keep working."""
+
+    def test_pillars_flag_translates_resilience(self):
+        config = _merged("--pillars", "resilience", "security")
+
+        assert config["enabled_pillars"] == ["reliability", "security"]
+        assert validate_run_inputs(config) == []
+
+    def test_config_file_translates_resilience(self, tmp_path):
+        config_file = tmp_path / "config.json"
+        config_file.write_text(json.dumps({"enabled_pillars": ["resilience"]}))
+
+        config = ConfigurationManager().load_config(str(config_file))
+
+        assert config["enabled_pillars"] == ["reliability"]
+
+    def test_registration_filters_translate_resilience(self):
+        filters = cli.check_registration_filters({"enabled_pillars": ["resilience"]})
+
+        assert filters["pillars"] == {"reliability"}
+
+    def test_unknown_pillar_still_rejected(self):
+        manager = ConfigurationManager()
+        config = manager.load_config()
+        config["enabled_pillars"] = ["resiliency"]
+
+        assert any("Invalid pillar 'resiliency'" in e for e in manager.validate_config(config))

@@ -387,7 +387,7 @@ amazon_connect_assessment/
 │   ├── capacity_checks.py    # Quota headroom and 90-day growth
 │   ├── contact_flow_behavior_checks.py
 │   ├── acxd_checks.py          # Connect-side Agentic CX handoff, error-route, and escalation evidence
-│   ├── resilience_advanced_checks.py  # resilience_checks.py was removed — see its module docstring history
+│   ├── reliability_advanced_checks.py  # resilience_checks.py was removed — see its module docstring history
 │   ├── cost_optimization_checks.py / cost_intelligence_checks.py / cost_containment_checks.py
 │   ├── operational_excellence_checks.py
 │   ├── performance_efficiency_checks.py

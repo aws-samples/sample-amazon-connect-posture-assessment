@@ -272,7 +272,7 @@ python -m amazon_connect_assessment.cli \
 # Select pillars and severities
 python -m amazon_connect_assessment.cli \
   --region us-east-1 \
-  --pillars security resilience \
+  --pillars security reliability \
   --severity critical high
 
 # Skip flow analysis and every flow-dependent control, including
