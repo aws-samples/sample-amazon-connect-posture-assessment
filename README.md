@@ -50,7 +50,7 @@ amazon-connect-assessment --region us-east-1 --output-dir ./reports
 | **68 canonical controls** | One catalog across all five Well-Architected pillars: 64 BaseCheck executors and 4 Journey-backed executors. Every record carries status, disposition, evidence, and methodology so measured controls stay distinct from review candidates and inventory. |
 | **Generative AI coverage** | 9 checks spanning Agentic CX Designer, Connect AI agents (formerly Amazon Q in Connect), and Bedrock. Three Connect-side Agentic CX records inventory the handoff, review escalation intent, and validate error routing without calling Agentic CX APIs or inspecting application internals. See [Generative AI coverage](docs/check-catalog.md#generative-ai-coverage). |
 | **Quota headroom** | Concurrent-call and configuration-object utilization against your real Service Quotas ceilings, with a 90-day growth trend projecting how long the current rate leaves before you hit one. |
-| **Four output formats** | HTML, JSON, CSV, and ASFF for direct ingestion into AWS Security Hub. |
+| **Four output formats** | HTML, JSON, CSV, and ASFF for direct ingestion into AWS Security Hub CSPM. |
 | **Run-over-run comparison** | `--diff` against a previous JSON report shows what was resolved and what is new, so you can track remediation progress. |
 | **Safe by default** | Read-oriented access to assessed resources. The only write path is the opt-in `--s3-output` report upload. |
 
@@ -204,7 +204,7 @@ and [Generative AI coverage](docs/check-catalog.md#generative-ai-coverage).
 | **HTML** | `html` (default) | Review and hand-off. Single file including the journey map; readable offline. |
 | **JSON** | `json` | Automation, custom dashboards, and as the baseline for `--diff`. |
 | **CSV** | `csv` | Spreadsheet triage and remediation tracking. |
-| **ASFF** | `asff` | Direct ingestion into AWS Security Hub. |
+| **ASFF** | `asff` | Direct ingestion into AWS Security Hub CSPM. |
 
 Combine formats in one run and control naming with `--output-filename`, which
 supports the `{timestamp}`, `{account_id}`, and `{region}` placeholders. HTML,

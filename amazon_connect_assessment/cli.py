@@ -589,7 +589,7 @@ Configuration Files:
         nargs="+",
         choices=["html", "json", "csv", "asff"],
         default=None,
-        help="Output format(s) for reports (default: html). Use 'asff' for Security Hub.",
+        help="Output format(s) for reports (default: html). Use 'asff' for Security Hub CSPM.",
     )
     output_group.add_argument(
         "--output-filename",

@@ -1014,7 +1014,7 @@ class TestIdentityFederationCheck:
     ):
         # Takes the check from a real registry rather than setting the
         # disposition by hand, so a broken registration (which would send this
-        # to Security Hub as a HIGH failed control) fails the test.
+        # to Security Hub CSPM as a HIGH failed control) fails the test.
         from amazon_connect_assessment.checks.registration import register_all_checks
         from amazon_connect_assessment.models import FindingDisposition
         from amazon_connect_assessment.score_policy import is_control_failure

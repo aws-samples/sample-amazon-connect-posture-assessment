@@ -2,7 +2,7 @@
 Tests for the ASFF (AWS Security Finding Format) export module.
 
 Regression coverage for two schema-validity bugs that would have caused
-Security Hub's BatchImportFindings to reject every finding this exporter
+Security Hub CSPM's BatchImportFindings to reject every finding this exporter
 produces:
 
 1. Resources[].Type was built as f"AwsConnect{resource_type}" (e.g.

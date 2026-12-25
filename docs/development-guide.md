@@ -414,7 +414,7 @@ amazon_connect_assessment/
 │   └── cost_estimator.py     # Cost estimates for cost-optimization findings
 │
 ├── report/
-│   ├── asff_export.py        # AWS Security Finding Format for Security Hub
+│   ├── asff_export.py        # AWS Security Finding Format for Security Hub CSPM
 │   ├── findings_diff.py      # Cross-run comparison
 │   ├── posture_roadmap.py    # Roadmap generation
 │   └── s3_publisher.py       # Optional upload of reports to an S3 bucket (--s3-output)

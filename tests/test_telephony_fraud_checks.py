@@ -493,7 +493,7 @@ class TestReviewClassRegressions:
 
     def test_controls_are_registered_as_manual_review_with_consistent_severity(self):
         # Through the real registry, not a hand-set disposition: a broken
-        # registration would export these to Security Hub as failed controls,
+        # registration would export these to Security Hub CSPM as failed controls,
         # and a per-finding severity on a non-dynamic control is rejected.
         from amazon_connect_assessment.checks.control_registry import (
             get_atomic_control_registry,

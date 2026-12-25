@@ -1299,7 +1299,7 @@ class IdentityFederationCheck(BaseCheck):
 
     FAIL here carries the MANUAL_REVIEW disposition: identity type cannot
     prove MFA is absent, only that the instance does not evidence it. Manual
-    reviews are non-scoring and are not exported to Security Hub (ASFF
+    reviews are non-scoring and are not exported to Security Hub CSPM (ASFF
     exports failed CONTROL records only).
     """
 

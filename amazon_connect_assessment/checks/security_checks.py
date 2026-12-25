@@ -43,7 +43,7 @@ Two earlier checks were removed after user feedback:
     ``sec-federation-001`` is a non-scoring Manual Review: it names the
     concrete risk (no evidenced MFA on agent sign-in, the entry point for
     agent-credential toll fraud), gives identity-specific remediation, and
-    is not exported to Security Hub. It is SKIPPED, not failed, when the
+    is not exported to Security Hub CSPM. It is SKIPPED, not failed, when the
     identity type is unknown.
 
 AWS Well-Architected Framework Reference:

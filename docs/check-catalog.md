@@ -170,7 +170,7 @@ unrecognized identity type returns SKIPPED rather than being treated as
 Connect-managed. FAIL carries the Manual Review disposition rather than Control,
 because `IdentityManagementType` cannot prove MFA is *absent*, only that the
 instance does not evidence it. As a manual review it is non-scoring and is not
-exported to Security Hub. Earlier releases returned PASS for every identity type,
+exported to Security Hub CSPM. Earlier releases returned PASS for every identity type,
 which made a Connect-managed instance with no MFA anywhere read as reassurance.
 
 ### Resilience — 18 controls

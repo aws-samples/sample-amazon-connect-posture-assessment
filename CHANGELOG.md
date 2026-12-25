@@ -42,7 +42,7 @@ All notable changes to this project are documented in this file.
 - ASFF exports failed `CONTROL` records only. Passing, unevaluated, Not
   Applicable, manual-review, and informational records are omitted. ASFF
   identity remains stable for the same provider control ID and resource ID, so
-  existing Security Hub findings remain update-compatible after the identity
+  existing Security Hub CSPM findings remain update-compatible after the identity
   fix. The two renamed Journey controls preserve their historical provider IDs;
   Journey records whose resource identity changed from phone number to instance
   are intentionally new logical findings.

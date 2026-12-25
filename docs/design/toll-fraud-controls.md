@@ -22,7 +22,7 @@ aliases, user names or dollar amounts; this repository is public.
 | A5. Cost-anomaly detection | `sec-fraud-alerting-001` | Added |
 
 All five are read-only Manual Review records: non-scoring, and not exported to
-Security Hub. Dormant *instances* (a second, older instance with enabled users)
+Security Hub CSPM. Dormant *instances* (a second, older instance with enabled users)
 are not covered by these controls.
 
 ## The analysis behind each control
