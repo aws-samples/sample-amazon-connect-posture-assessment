@@ -628,7 +628,10 @@ Configuration Files:
     output_group.add_argument(
         "--output-filename",
         metavar="TEMPLATE",
-        help="Filename template for reports (supports {timestamp}, {account_id}, {region})",
+        help=(
+            "Filename template for reports "
+            "(supports {timestamp}, {account_id}, {region}, {assessment_id})"
+        ),
     )
     output_group.add_argument(
         "--diff",
@@ -1491,7 +1494,7 @@ def run_assessment(
         print(f"Total records: {total_records}")
         print(f"Registered checks executed: {registered_checks}")
         if journey_findings:
-            print(f"Caller Journey findings: {journey_findings}")
+            print(f"Customer Journey findings: {journey_findings}")
         print(f"Control posture: {posture}")
         print(f"Failed controls: {failed_controls}")
         print(f"Manual reviews: {manual_reviews}")

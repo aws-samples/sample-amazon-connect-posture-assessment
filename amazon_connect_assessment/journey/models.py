@@ -1,5 +1,5 @@
 """
-Data models for Caller Journey Mapping.
+Data models for Customer Journey Mapping.
 
 These represent the entry-point topology (phone numbers, SMS/WhatsApp
 numbers, email addresses, and traffic-observed entry flows), the cross-flow

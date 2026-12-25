@@ -1,5 +1,5 @@
 """
-Regression tests for wiring Caller Journey Mapping findings into
+Regression tests for wiring Customer Journey Mapping findings into
 AssessmentEngine execution.
 
 Prior to this fix, journey.run_journey_mapping() was fully implemented and

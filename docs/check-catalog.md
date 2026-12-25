@@ -59,9 +59,12 @@ catalog. `journey-res-001` and `journey-scope-001` are canonical IDs.
 
 Each outcome carries the catalog's pillar, disposition, and methodology.
 Severity is the effective severity: the catalog default, or a configured
-BaseCheck override. The three `res-quota-*` controls escalate severity with
-measured utilization or growth and can emit a severity above their default (up
-to Critical). The methodology fields are:
+BaseCheck override. Seven controls set severity from measured risk, so an
+emitted severity can differ from the default: the three `res-quota-*` controls
+escalate with utilization or growth (up to Critical), and `sec-federation-001`,
+`sec-ip-access-001`, `sec-outbound-dest-001`, and `sec-fraud-alerting-001` can
+emit Medium below their High default (see
+[Telephony toll-fraud controls](#telephony-toll-fraud-controls)). The methodology fields are:
 
 - **reason**: why the question is assessed;
 - **evidence source**: the API, configuration, or path evidence inspected;
@@ -340,19 +343,21 @@ excluded and phone-number values are masked.
 
 ## Journey-backed execution
 
-The four Journey-backed controls use phone-number and contact-flow topology, but
+The four Journey-backed controls use entry-point and contact-flow topology, but
 they are catalog records rather than a second findings model:
 
 - `sec-flow-auth-001` evaluates authentication patterns under Security.
 - `cost-containment-001` evaluates self-service opportunities under Cost
   Optimization.
 - `journey-res-001` evaluates structural dead ends under Reliability.
-- `journey-scope-001` inventories flows outside the phone-anchored static
-  closure under Cost Optimization.
+- `journey-scope-001` inventories flows not reachable from any discovered
+  entry point under Cost Optimization.
 
-The journey pipeline resolves phone-number associations, builds an instance-wide
+The journey pipeline discovers entry points on every channel (voice, SMS,
+WhatsApp, and inbound email flow associations, plus flows observed starting
+contacts through `GetMetricDataV2`), builds an instance-wide
 flow graph, and performs bounded static path enumeration with a maximum depth of
-50, 200 paths per phone number, and 5,000 paths per instance. Path-local cycle
+50, 200 paths per entry point, and 5,000 paths per instance. Path-local cycle
 edges are pruned, while the separate iterative structural closure still reaches
 every statically resolvable node. A depth, path, or step cap, dynamic target, or
 unresolved flow reference marks enumeration incomplete. These limits prevent an

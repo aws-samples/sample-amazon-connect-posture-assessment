@@ -3,7 +3,7 @@
 These are real contact-flow JSON documents in the ``2019-10-30`` schema, not
 mock objects. ``generate_sample_report.py`` feeds them through the production
 parser, super-graph builder, path enumerator and scorer, so the sample report's
-Caller Journey Map and ``journey-*`` findings are produced by exactly the code
+Customer Journey Map and ``journey-*`` findings are produced by exactly the code
 path a real run uses. If a change to that pipeline alters what it reports, the
 sample diff shows it.
 

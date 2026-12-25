@@ -1,4 +1,4 @@
-"""Regression tests for iterative Caller Journey super-graph construction."""
+"""Regression tests for iterative Customer Journey super-graph construction."""
 
 from amazon_connect_assessment.journey.models import TierAssignment
 from amazon_connect_assessment.journey.super_graph import build_super_graph

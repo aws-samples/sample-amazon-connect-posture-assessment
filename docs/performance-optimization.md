@@ -91,13 +91,27 @@ data. They inspect only reachable Connect-side
 `ConnectParticipantWithAgenticCX` actions and do not call Agentic CX Designer
 APIs, so they add no Agentic CX service API round trips.
 
-**Caller Journey Mapping** adds work proportional to the number of phone
-numbers and the branching complexity of parsed flows. The pipeline:
+**Customer Journey Mapping** adds work proportional to the number of entry
+points (phone numbers, SMS and WhatsApp numbers, email addresses, and observed
+entry flows) and the branching complexity of parsed flows. For each instance,
+the pipeline:
 
 - calls `ListPhoneNumbersV2` with pagination;
+- calls `ListFlowAssociations` once per entry resource type (voice, SMS,
+  WhatsApp, and inbound email), plus `SearchEmailAddresses` when email entries
+  exist;
+- calls `GetMetricDataV2` over `journey_map.traffic_lookback_days` (default 30)
+  for entry-capable or unassociated flows, 100 flows per request, to find which
+  channels start each flow;
 - builds a super-graph from already parsed flows in memory; and
-- runs bounded iterative static enumeration from each phone-number entry point,
-  with maximum depth 50, 200 paths per number, and 5,000 paths per instance.
+- runs bounded iterative static enumeration from each entry point, with
+  maximum depth 50 and 200 paths per entry point by default, and a fixed cap of
+  5,000 paths per instance.
+
+The report's Customer Journey Map also lists phone numbers and their voice
+flow associations itself, then, for instances with at least one claimed number,
+reuses the entry points discovered for journey findings. When no journey control is selected, it runs the same discovery
+itself, so excluding journey controls does not skip those API calls.
 
 Cycle edges are pruned per path, but the separate iterative structural closure
 still reaches every statically resolvable node. Enumeration is marked incomplete
@@ -119,9 +133,10 @@ The journey mapping pipeline has its own bounds independent of the parallel engi
 
 | Setting | Default | Effect |
 |---|---|---|
-| `journey_map.max_paths_per_did` | 200 | Max paths enumerated from a single phone number. Reduce to 50 for faster runs. |
+| `journey_map.max_paths_per_did` | 200 | Max paths enumerated from a single entry point on any channel (the key keeps its original voice-era name). Reduce to 50 for faster runs. |
 | `journey_map.max_depth` | 50 | Max DFS depth per path. Reduce if your flows are known to be shallow. |
-| `MAX_TOTAL_PATHS` (constant) | 5000 | Hard cap on paths across an instance's phone-number entry points. Bounds path enumeration for each instance, not graph construction or a multi-instance run. Defined in `journey/path_enumerator.py`; not configurable. |
+| `journey_map.traffic_lookback_days` | 30 | Days of `GetMetricDataV2` history used for channel classification, 1-34. A shorter window does not reduce the number of requests. |
+| `MAX_TOTAL_PATHS` (constant) | 5000 | Hard cap on paths across an instance's entry points. Bounds path enumeration for each instance, not graph construction or a multi-instance run. Defined in `journey/path_enumerator.py`; not configurable. |
 | `MAX_STEPS_PER_ENTRY` (constant) | 100,000 | Work cap on DFS node expansions per entry point, even when few paths complete. Not configurable. |
 
 Configure via `assessment_config.yaml`:

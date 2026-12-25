@@ -58,7 +58,12 @@ python3 -m pip install --user pipx
 python3 -m pipx ensurepath
 ```
 
-Install the assessment tool. You do not need to clone the repository:
+Installing from a `git+` URL also needs Git on your `PATH`, because `pipx`
+clones the repository to build it. Check with `git --version`; if it reports
+`command not found`, install Git (`brew install git` on macOS, or your
+distribution's `git` package on Linux).
+
+Install the assessment tool. You do not need to clone the repository yourself:
 
 ```bash
 pipx install git+https://github.com/aws-samples/sample-amazon-connect-posture-assessment
@@ -135,8 +140,8 @@ For installation failures, see [troubleshooting.md](troubleshooting.md).
 
 ## AWS Access
 
-The assessment uses read-only `List`, `Get`, and `Describe` operations, plus
-`cloudtrail:LookupEvents`,
+The assessment uses read-only `List`, `Get`, `Describe`, and `Search`
+operations, plus `cloudtrail:LookupEvents` and `budgets:ViewBudget`,
 against the
 [Amazon Connect Customer](https://docs.aws.amazon.com/connect/latest/adminguide/what-is-amazon-connect.html)
 resources and supporting services it inspects. The consequential opt-in
@@ -307,7 +312,7 @@ For backward compatibility, `journey-sec-001` selects `sec-flow-auth-001` and
 and reports emit only canonical IDs.
 
 Journey analysis statically enumerates paths with maximum depth 50, 200 paths
-per phone number, and 5,000 paths per instance. Cycle edges are pruned per path
+per entry point, and 5,000 paths per instance. Cycle edges are pruned per path
 without reducing structural node reachability. A reached cap, dynamic target,
 or unresolved flow reference makes the result incomplete; the tool retains
 partial evidence and does not claim that every runtime route was evaluated.
@@ -378,12 +383,19 @@ on any channel.
   between entry points on any channel, zoom and fit without distorting the layout, open a
   node and connector inspector, and export SVG, PNG, or an editable draw.io
   diagram.
+- **Map coverage requires a claimed phone number.** The HTML map adds an
+  instance's SMS, WhatsApp, email, and observed entry points only after it lists
+  that instance's claimed phone numbers and their voice flow associations. An
+  instance with no claimed phone number, or where `ListPhoneNumbersV2` or
+  `ListFlowAssociations` fails, has no map entries even if it has email or chat
+  entry points. Journey findings are not affected: they cover every channel.
 
 No separate web service or launcher is required — the map is part of the
 standard HTML report. Finding evidence masks phone numbers to the last four
-digits and email addresses to their domain, but the Customer Journey Map data
+digits and email addresses to their first character and domain
+(`j***@example.com`), but the Customer Journey Map data
 embedded in the HTML and JSON reports contains each entry point in full: every
-claimed phone or SMS number, and every inbound email address. Treat reports as
+claimed phone, SMS, or WhatsApp number, and every inbound email address. Treat reports as
 sensitive.
 
 ### Scope and drill-downs

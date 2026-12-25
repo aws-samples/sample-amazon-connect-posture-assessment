@@ -284,7 +284,7 @@ Resources:
               # IAM de-duplicates at evaluation time.
               - connect:DescribeInstanceAttribute
               # Resolves which contact flow each phone number is assigned
-              # to, for the Caller Journey Map. ListPhoneNumbersV2's
+              # to, for the Customer Journey Map. ListPhoneNumbersV2's
               # TargetArn is the instance/TDG ARN, not the flow ARN.
               - connect:ListFlowAssociations
               # Labels inbound email entry points (email address ARN ->
