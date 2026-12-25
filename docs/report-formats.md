@@ -93,7 +93,9 @@ UTC `Z` timestamps, and generated filename timestamps use UTC
 
 Each `findings` item includes:
 
-- `check_id`, `check_name`, `pillar`, `severity`, `status`, and `disposition`;
+- `check_id`, `check_name`, `pillar` (`reliability`, `security`, `cost_optimization`,
+  `operational_excellence`, or `performance_efficiency`; releases before the
+  Reliability rename wrote `resilience`), `severity`, `status`, and `disposition`;
 - `instance_id`, `resource_id`, and `resource_type`;
 - `description`, `remediation`, `structured_remediation`, and `evidence`;
 - `score_classification` and `timestamp`;
@@ -131,9 +133,12 @@ diagrams and assessment summary counts are available in JSON and HTML, not CSV.
 
 ## ASFF
 
-ASFF is a Security Hub import document. It exports **failed `CONTROL` records only**. Passing controls, skipped controls, errors, Not Applicable records,
+ASFF is an AWS Security Hub CSPM import document. AWS Security Hub (the
+OCSF-based service, distinct from Security Hub CSPM) does not accept ASFF or
+custom-product findings, so import this file into Security Hub CSPM. It exports
+**failed `CONTROL` records only**. Passing controls, skipped controls, errors, Not Applicable records,
 manual-review candidates, and informational inventory are omitted. This avoids
-presenting non-scoring review candidates as Security Hub compliance failures.
+presenting non-scoring review candidates as Security Hub CSPM compliance failures.
 
 The ASFF file contains a top-level `Findings` array. If it contains findings,
 pass the actual generated filename as CLI input:
@@ -145,6 +150,14 @@ aws securityhub batch-import-findings \
 ```
 
 Replace the example timestamp and account ID with the generated filename.
+Security Hub CSPM must be enabled in the target Region, and the import must run
+from the assessed account in the assessed Region: findings use that account's
+default product ARN, which requires the caller's account to match `AwsAccountId`.
+The importing identity needs `securityhub:BatchImportFindings`. The assessment
+IAM policy (`cloudformation/AmazonConnectSelfAssessmentPolicy.yaml` and
+`docs/iam-policy-template.json`) does not grant it, because the assessment
+itself never writes to Security Hub CSPM; grant it separately to whoever runs
+the import.
 `BatchImportFindings` accepts 1–100 findings per request; split a larger ASFF
 file into batches before importing it. An ASFF file with no failed controls has
 an empty `Findings` array and needs no import.
@@ -152,7 +165,7 @@ an empty `Findings` array and needs no import.
 ASFF uses resource type `Other`, preserves the Connect-specific resource type in
 tags, and includes disposition and bounded methodology fields in
 `ProductFields`. Finding identity is stable for the same provider control ID and
-resource ID, so re-importing an updated result updates the existing Security Hub
+resource ID, so re-importing an updated result updates the existing Security Hub CSPM
 finding instead of creating a duplicate. The two renamed Journey controls retain
 their historical provider IDs for this compatibility boundary; reports and
 catalogs still use canonical IDs. Journey aggregation can change resource

@@ -39,7 +39,7 @@
         <mxCell id="catalog" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FDF3E7;strokeColor=#D86613;strokeWidth=2;fontColor=#7A3D0B;fontSize=13;fontStyle=1;align=left;verticalAlign=top;spacingTop=12;spacingLeft=16;" value="Immutable 64-control catalog" vertex="1">
           <mxGeometry height="205" width="780" x="75" y="395" as="geometry" />
         </mxCell>
-        <mxCell id="baseExecutors" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D86613;strokeWidth=1.5;fontColor=#7A3D0B;fontSize=12;align=center;verticalAlign=middle;" value="60 BaseCheck executors&lt;br&gt;instance, flows, queues, integrations, IAM, security, cost, resilience, operations, performance" vertex="1">
+        <mxCell id="baseExecutors" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D86613;strokeWidth=1.5;fontColor=#7A3D0B;fontSize=12;align=center;verticalAlign=middle;" value="60 BaseCheck executors&lt;br&gt;instance, flows, queues, integrations, IAM, security, cost, reliability, operations, performance" vertex="1">
           <mxGeometry height="72" width="350" x="95" y="440" as="geometry" />
         </mxCell>
         <mxCell id="journeyExecutors" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D86613;strokeWidth=1.5;fontColor=#7A3D0B;fontSize=12;align=center;verticalAlign=middle;" value="4 Journey-backed executors&lt;br&gt;topology → super-graph → bounded paths → Journey scoring" vertex="1">

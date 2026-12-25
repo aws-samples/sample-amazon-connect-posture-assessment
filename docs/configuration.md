@@ -107,7 +107,7 @@ filters apply to both BaseCheck and Journey-backed controls:
 ```yaml
 # Enable specific AWS Well-Architected Framework pillars
 enabled_pillars:
-  - "resilience"
+  - "reliability"
   - "security"
   - "cost_optimization"
 
@@ -118,6 +118,13 @@ enabled_severities:
   - "medium"
   - "low"
 ```
+
+The Reliability pillar was named `resilience` in earlier releases. The legacy
+name is still accepted in `enabled_pillars` and `--pillars` and is translated to
+`reliability` with a deprecation warning:
+`Pillar 'resilience' in enabled_pillars is deprecated; use 'reliability' (AWS Well-Architected Reliability pillar).`
+Update your configuration to `reliability`. Reports now write `"pillar": "reliability"`;
+`--diff` baselines saved with `"resilience"` still load.
 
 ### Individual Check Configuration
 
@@ -258,7 +265,7 @@ global_settings:
 
 # Include all pillars and severity levels for comprehensive testing
 enabled_pillars:
-  - "resilience"
+  - "reliability"
   - "security"
   - "cost_optimization"
   - "operational_excellence"
@@ -431,7 +438,7 @@ does not check checkpoint availability.
 2. **Invalid YAML/JSON**: Use a validator to check file syntax
 3. **Unknown check IDs**: `--checks` / `--exclude-checks` reject unknown IDs, but unknown keys under `checks:` are ignored with only a warning. Compare against `--list-checks`
 4. **Invalid severity levels**: Use only "critical", "high", "medium", "low"
-5. **Invalid pillar names**: Use only "resilience", "security", "cost_optimization", "operational_excellence", "performance_efficiency"
+5. **Invalid pillar names**: Use only "reliability", "security", "cost_optimization", "operational_excellence", "performance_efficiency"
 6. **Performance issues**: Adjust `global_settings.max_workers` and `batch_size` in your main config, or use `--max-workers` and `--batch-size`
 
 ### Debug Configuration Loading

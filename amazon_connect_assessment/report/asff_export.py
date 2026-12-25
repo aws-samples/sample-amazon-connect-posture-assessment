@@ -1,8 +1,8 @@
 """
-AWS Security Finding Format (ASFF) export for Security Hub integration.
+AWS Security Finding Format (ASFF) export for Security Hub CSPM integration.
 
 Converts assessment findings into ASFF-compliant JSON that can be imported
-into AWS Security Hub via BatchImportFindings.
+into AWS Security Hub CSPM via BatchImportFindings.
 """
 
 import json
@@ -35,7 +35,7 @@ _STATUS_MAP = {
 _TYPE_PREFIX = "Software and Configuration Checks/AWS Well-Architected"
 _PILLAR_TYPE_MAP = {
     Pillar.SECURITY: f"{_TYPE_PREFIX}/Security",
-    Pillar.RESILIENCE: f"{_TYPE_PREFIX}/Reliability",
+    Pillar.RELIABILITY: f"{_TYPE_PREFIX}/Reliability",
     Pillar.COST_OPTIMIZATION: f"{_TYPE_PREFIX}/Cost Optimization",
     Pillar.OPERATIONAL_EXCELLENCE: f"{_TYPE_PREFIX}/Operational Excellence",
     Pillar.PERFORMANCE_EFFICIENCY: f"{_TYPE_PREFIX}/Performance Efficiency",
@@ -137,7 +137,7 @@ def finding_to_asff(
         "Resources": [
             {
                 # ASFF requires Resources[].Type to be one of a fixed enum
-                # of resource types Security Hub recognizes (AwsEc2Instance,
+                # of resource types Security Hub CSPM recognizes (AwsEc2Instance,
                 # AwsS3Bucket, AwsIamRole, etc — see the ASFF resource type
                 # reference). "AwsConnect<resource_type>" is not a member of
                 # that enum for ANY value of resource_type (there is no

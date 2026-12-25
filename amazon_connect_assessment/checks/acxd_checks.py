@@ -310,7 +310,7 @@ class ACXDErrorRoutingCheck(BaseCheck):
         super().__init__(
             check_id="res-acxd-error-routing-001",
             name="Agentic CX Error and Idle-Timeout Routing",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.HIGH,
             description=(
                 "Checks every reachable Agentic CX handoff for InputTimeLimitExceeded and "

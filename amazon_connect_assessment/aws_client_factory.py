@@ -964,7 +964,7 @@ class AWSClientFactory:
         Test connect:ListPhoneNumbersV2 permission with network resilience.
 
         This is the API the Caller Journey Map, cost checks, and several
-        resilience checks all depend on. A role that has the legacy
+        reliability checks all depend on. A role that has the legacy
         connect:ListPhoneNumbers permission but not the V2 action would
         pass every other Connect probe and still see the Journey Map
         silently produce nothing — this check surfaces that gap directly

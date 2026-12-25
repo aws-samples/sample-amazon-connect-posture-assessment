@@ -51,9 +51,21 @@ def test_pillar_filter_security_only():
 
 def test_pillar_filter_excludes_others():
     registry = CheckRegistry()
-    register_all_checks(registry, pillars={"resilience", "cost_optimization"})
+    register_all_checks(registry, pillars={"reliability", "cost_optimization"})
     for check in registry.get_all_checks():
-        assert check.pillar.value in ("resilience", "cost_optimization")
+        assert check.pillar.value in ("reliability", "cost_optimization")
+
+
+def test_pillar_filter_legacy_name_selects_reliability_controls():
+    canonical = CheckRegistry()
+    register_all_checks(canonical, pillars={"reliability"})
+
+    legacy = CheckRegistry()
+    register_all_checks(legacy, pillars={"resilience"})
+
+    assert "journey-res-001" in canonical.list_control_ids()
+    assert legacy.list_control_ids() == canonical.list_control_ids()
+    assert legacy.list_check_ids() == canonical.list_check_ids()
 
 
 def test_skip_flow_analysis_reduces_count():

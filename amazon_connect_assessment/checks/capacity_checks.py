@@ -6,7 +6,7 @@ Service-quota and capacity headroom checks.
 - res-quota-growth-001   : Call-volume growth trend vs. projected time-to-quota
 
 Pillar note: these are capacity checks, but they are registered under
-``Pillar.RESILIENCE`` rather than as a separate capacity pillar, because
+``Pillar.RELIABILITY`` rather than as a separate capacity pillar, because
 Well-Architected already owns this ground — REL01 is "Manage Service Quotas and
 Constraints", and REL01-BP06 is specifically "ensure sufficient gap between
 quota and maximum usage". Filing them anywhere else would misrepresent the
@@ -597,7 +597,7 @@ def _list_phone_number_count(factory: Any, target_arn: str) -> int:
     Count every phone number claimed to an instance.
 
     Paginated locally, following the same convention as the engine and the
-    advanced resilience checks: each call site bounds its own page pull rather
+    advanced reliability checks: each call site bounds its own page pull rather
     than depending on a shared helper.
 
     Raises:
@@ -704,7 +704,7 @@ class ConfigurationQuotaUtilizationCheck(BaseCheck):
         super().__init__(
             check_id="res-quota-config-001",
             name="Configuration Object Quota Utilization",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.MEDIUM,
             description=(
                 "Compares the number of users, queues, routing profiles, security "
@@ -936,7 +936,7 @@ class ConcurrentCallsHeadroomCheck(BaseCheck):
         super().__init__(
             check_id="res-quota-headroom-001",
             name="Concurrent Calls Quota Headroom",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.HIGH,
             description=(
                 "Compares the peak concurrent calls observed over the last 30 days "
@@ -1085,7 +1085,7 @@ class CallVolumeGrowthTrendCheck(BaseCheck):
         super().__init__(
             check_id="res-quota-growth-001",
             name="Call Volume Growth Against Quota",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.MEDIUM,
             description=(
                 "Fits a trend to weekly peak concurrent calls over the last 90 days "

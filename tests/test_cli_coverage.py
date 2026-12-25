@@ -19,7 +19,7 @@ class TestConfigurationManager:
     def test_default_config_has_all_pillars(self):
         mgr = ConfigurationManager()
         config = mgr.load_config()
-        assert "resilience" in config["enabled_pillars"]
+        assert "reliability" in config["enabled_pillars"]
         assert "security" in config["enabled_pillars"]
         assert "cost_optimization" in config["enabled_pillars"]
 
@@ -40,7 +40,7 @@ class TestConfigurationManager:
         mgr = ConfigurationManager()
         mgr.load_config()
         mgr.config["enabled_pillars"] = [
-            "resilience",
+            "reliability",
             "operational_excellence",
             "performance_efficiency",
         ]

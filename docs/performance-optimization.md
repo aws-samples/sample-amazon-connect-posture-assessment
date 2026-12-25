@@ -55,7 +55,7 @@ Example — fastest possible run for a first look:
 python -m amazon_connect_assessment.cli \
   --region us-east-1 \
   --instance-id <id> \
-  --pillars security resilience \
+  --pillars security reliability \
   --severity critical high \
   --skip-flow-analysis \
   --max-workers 16

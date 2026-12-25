@@ -62,7 +62,7 @@
       "low": 0
     },
     "pillar_issues": {
-      "resilience": 0,
+      "reliability": 0,
       "security": 1,
       "cost_optimization": 0,
       "operational_excellence": 0,
@@ -135,7 +135,7 @@
       ]
     },
     "pillar_breakdown": {
-      "resilience": {
+      "reliability": {
         "total_records": 1,
         "scored_control_numerator": 0,
         "scored_control_denominator": 0,
@@ -203,8 +203,8 @@
     }
   },
   "posture_roadmap": {
-    "resilience": {
-      "pillar": "resilience",
+    "reliability": {
+      "pillar": "reliability",
       "total_records": 1,
       "scored_control_numerator": 0,
       "scored_control_denominator": 0,
@@ -256,8 +256,8 @@
   },
   "pillars": [
     {
-      "id": "resilience",
-      "label": "Resilience"
+      "id": "reliability",
+      "label": "Reliability"
     },
     {
       "id": "security",
@@ -291,7 +291,7 @@
     {
       "check_id": "RES-001",
       "check_name": "Queues have overflow",
-      "pillar": "resilience",
+      "pillar": "reliability",
       "severity": "medium",
       "status": "pass",
       "resource_id": "i-0001",

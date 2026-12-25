@@ -84,11 +84,11 @@ class TestCheckFrameworkIntegration:
                     "enabled": False,
                     "parameters": {"should_fail": False},
                 },
-                "resilience-001": {
-                    "check_id": "resilience-001",
+                "reliability-001": {
+                    "check_id": "reliability-001",
                     "enabled": True,
                     "severity": "high",
-                    "parameters": {"custom_message": "Resilience check passed"},
+                    "parameters": {"custom_message": "Reliability check passed"},
                 },
             }
         }
@@ -97,12 +97,12 @@ class TestCheckFrameworkIntegration:
         # Create and register checks
         security_check_1 = ConfigurableTestCheck("security-001")
         security_check_2 = ConfigurableTestCheck("security-002")
-        resilience_check = ConfigurableTestCheck("resilience-001")
-        resilience_check.pillar = Pillar.RESILIENCE
+        reliability_check = ConfigurableTestCheck("reliability-001")
+        reliability_check.pillar = Pillar.RELIABILITY
 
         registry.register_check(security_check_1)
         registry.register_check(security_check_2)
-        registry.register_check(resilience_check)
+        registry.register_check(reliability_check)
 
         # Test filtering enabled checks
         all_checks = registry.get_all_checks()
@@ -113,12 +113,12 @@ class TestCheckFrameworkIntegration:
         assert len(all_checks) == 3
         assert len(enabled_checks) == 2  # security-002 is disabled
         assert security_check_1 in enabled_checks
-        assert resilience_check in enabled_checks
+        assert reliability_check in enabled_checks
         assert security_check_2 not in enabled_checks
 
         # Test severity overrides
         security_override = config_manager.get_check_severity_override("security-001")
-        resilience_override = config_manager.get_check_severity_override("resilience-001")
+        resilience_override = config_manager.get_check_severity_override("reliability-001")
 
         assert security_override == Severity.CRITICAL
         assert resilience_override == Severity.HIGH
@@ -223,7 +223,7 @@ class TestCheckFrameworkIntegration:
         checks_data = [
             ("sec-critical", Pillar.SECURITY, Severity.CRITICAL, True),
             ("sec-high", Pillar.SECURITY, Severity.HIGH, False),  # disabled
-            ("res-high", Pillar.RESILIENCE, Severity.HIGH, True),
+            ("res-high", Pillar.RELIABILITY, Severity.HIGH, True),
             ("cost-medium", Pillar.COST_OPTIMIZATION, Severity.MEDIUM, True),
         ]
 

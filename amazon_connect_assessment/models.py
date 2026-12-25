@@ -19,11 +19,30 @@ def to_utc(dt: datetime) -> datetime:
 class Pillar(Enum):
     """AWS Well-Architected Framework pillars for assessment categorization."""
 
-    RESILIENCE = "resilience"
+    RELIABILITY = "reliability"
     SECURITY = "security"
     COST_OPTIMIZATION = "cost_optimization"
     OPERATIONAL_EXCELLENCE = "operational_excellence"
     PERFORMANCE_EFFICIENCY = "performance_efficiency"
+
+    @classmethod
+    def _missing_(cls, value: object) -> Optional["Pillar"]:
+        # Earlier releases named the Reliability pillar "resilience". Accept the
+        # legacy value so existing config files, --pillars arguments, and saved
+        # JSON reports (e.g. --diff baselines) keep loading after the rename.
+        if isinstance(value, str) and value.strip().lower() in LEGACY_PILLAR_ALIASES:
+            return cls(LEGACY_PILLAR_ALIASES[value.strip().lower()])
+        return None
+
+
+# Legacy pillar values mapped to their current Pillar value.
+LEGACY_PILLAR_ALIASES: Dict[str, str] = {"resilience": "reliability"}
+
+
+def normalize_pillar_name(name: str) -> str:
+    """Return the current pillar value for ``name``, translating legacy aliases."""
+    key = name.strip().lower()
+    return LEGACY_PILLAR_ALIASES.get(key, key)
 
 
 class Severity(Enum):

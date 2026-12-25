@@ -71,13 +71,13 @@ def sample_assessment_result():
         ),
         Finding(
             check_id="RES-001",
-            check_name="Test Resilience Check",
-            pillar=Pillar.RESILIENCE,
+            check_name="Test Reliability Check",
+            pillar=Pillar.RELIABILITY,
             severity=Severity.HIGH,
             status=CheckStatus.PASS,
             resource_id=instance.instance_id,
             resource_type="ConnectInstance",
-            description="Test resilience finding description",
+            description="Test reliability finding description",
             remediation="Configuration is compliant",
             evidence={},
             timestamp=datetime.now(),
@@ -170,7 +170,7 @@ class TestReportGenerator:
         assert sample_assessment_result.assessment_id in html_content
         assert sample_assessment_result.account_id in html_content
         assert "Test Security Check" in html_content
-        assert "Test Resilience Check" in html_content
+        assert "Test Reliability Check" in html_content
 
     def test_generate_json_report_includes_journey_map_data(
         self, sample_assessment_result, tmp_path
@@ -319,11 +319,11 @@ class TestReportGenerator:
         organized = generator._organize_findings_by_pillar(sample_assessment_result.findings)
 
         assert "security" in organized
-        assert "resilience" in organized
+        assert "reliability" in organized
         assert len(organized["security"]) == 1
-        assert len(organized["resilience"]) == 1
+        assert len(organized["reliability"]) == 1
         assert organized["security"][0].check_name == "Test Security Check"
-        assert organized["resilience"][0].check_name == "Test Resilience Check"
+        assert organized["reliability"][0].check_name == "Test Reliability Check"
 
     def test_charts_data_generation(self, sample_assessment_result):
         """Test charts data generation."""
@@ -347,7 +347,7 @@ class TestReportGenerator:
         assert "pillar_breakdown" in charts_data
         pillar_data = charts_data["pillar_breakdown"]
         assert "security" in pillar_data
-        assert "resilience" in pillar_data
+        assert "reliability" in pillar_data
 
     def test_executive_summary_creation(self, sample_assessment_result):
         """Test executive summary creation."""
@@ -388,7 +388,7 @@ class TestReportGenerator:
         assert "pass" in options["statuses"]
         assert "fail" in options["statuses"]
         assert "security" in options["pillars"]
-        assert "resilience" in options["pillars"]
+        assert "reliability" in options["pillars"]
         # Instance entries are {id, label} pairs — the UUID is the option
         # value (so filtering matches finding.resource_id), the label is
         # the friendly alias.

@@ -91,7 +91,7 @@ resolved, the default name falls back to
 |---|---|---|---|
 | XSS in HTML report via injected flow names or parameters | Elevation of Privilege | Medium | Shell placeholder escaping and CSP script hash, script-safe JSON encoding, React text rendering, and raw-HTML-disabled markdown protect all assessment values. |
 | Local report file accessible to unauthorized users | Information Disclosure | Medium | HTML, JSON, and CSV reports are created owner-only (`0o600`). ASFF output and the output directory are created with the process umask (commonly world-readable). Restrict the output directory or umask on shared hosts. |
-| Report tampering after generation | Tampering | Low | Reports are static, point-in-time snapshots with no integrity protection (see [Recommendations](#recommendations-for-future-hardening)). Security Hub import validates only the ASFF schema; it cannot detect a modified report. |
+| Report tampering after generation | Tampering | Low | Reports are static, point-in-time snapshots with no integrity protection (see [Recommendations](#recommendations-for-future-hardening)). Security Hub CSPM import validates only the ASFF schema; it cannot detect a modified report. |
 | Phone numbers disclosed through shared reports | Information Disclosure | Medium | Caller Journey Map entries carry claimed phone numbers unmasked in the HTML and JSON reports; only some finding text masks them. Treat reports as sensitive and share them only with people entitled to that configuration. |
 
 ### AS-4: S3 report publishing (`--s3-output`)

@@ -2,7 +2,7 @@
 Amazon Connect Assessment Tool
 
 A Python application that evaluates AWS Connect deployments against
-AWS Well-Architected Framework best practices for Resilience, Security,
+AWS Well-Architected Framework best practices for Reliability, Security,
 and Cost Optimization.
 """
 

@@ -61,7 +61,7 @@
   <rect x="75" y="395" width="780" height="205" class="orange"/>
   <text x="95" y="423" class="section-title" fill="#7A3D0B">Immutable 64-control catalog</text>
   <rect x="95" y="440" width="350" height="72" class="box" style="stroke:#D86613"/>
-  <text x="270" y="466" class="box-title center" fill="#7A3D0B">60 BaseCheck executors</text><text x="270" y="486" class="body center">instance, flows, queues, integrations, IAM, security,</text><text x="270" y="502" class="body center">cost, resilience, operations, performance</text>
+  <text x="270" y="466" class="box-title center" fill="#7A3D0B">60 BaseCheck executors</text><text x="270" y="486" class="body center">instance, flows, queues, integrations, IAM, security,</text><text x="270" y="502" class="body center">cost, reliability, operations, performance</text>
   <rect x="465" y="440" width="370" height="72" class="box" style="stroke:#D86613"/>
   <text x="650" y="466" class="box-title center" fill="#7A3D0B">4 Journey-backed executors</text><text x="650" y="488" class="body center">topology → super-graph → bounded paths → Journey scoring</text>
   <rect x="95" y="525" width="740" height="64" fill="#FFF8F0" stroke="#D86613" stroke-width="1.5" rx="10"/>

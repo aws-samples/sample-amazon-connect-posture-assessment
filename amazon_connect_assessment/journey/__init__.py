@@ -5,7 +5,7 @@ Discovers entry points on every channel (voice numbers, SMS and WhatsApp
 numbers, email addresses, and traffic-observed entry flows for web chat and
 tasks), stitches the flows they reach into an instance-wide super-graph,
 enumerates every customer journey, and scores each one with its channel's
-rules for security/containment/resilience/CX gaps. Produces the
+rules for security/containment/reliability/CX gaps. Produces the
 ``journey-*`` findings that surface in the assessment report.
 
 Diagram rendering for the top-N flows lives in :mod:`journey.renderer`
@@ -46,7 +46,7 @@ def run_journey_mapping(
     1. Resolve topology (phone numbers → flows, tier classification)
     2. Build super-graph (stitch flows at transfer boundaries)
     3. Enumerate paths (bounded DFS from each entry point)
-    4. Score journeys (security, containment, resilience, CX)
+    4. Score journeys (security, containment, reliability, CX)
     5. Generate findings
 
     Returns:

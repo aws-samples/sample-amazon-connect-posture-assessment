@@ -236,7 +236,7 @@ class ErrorHandlingCompletenessCheck(BaseCheck):
         super().__init__(
             check_id="res-flow-errors-001",
             name="Non-Lambda Error Routing Completeness",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.HIGH,
             description=(
                 "Checks every reachable, customer-authored, non-Lambda error-capable "
@@ -426,7 +426,7 @@ class LoopDetectionCheck(BaseCheck):
         super().__init__(
             check_id="res-flow-loops-001",
             name="Contact Flow Loop Detection",
-            pillar=Pillar.RESILIENCE,
+            pillar=Pillar.RELIABILITY,
             severity=Severity.MEDIUM,
             description=(
                 "Detects infinite-loop patterns in contact flows that could "

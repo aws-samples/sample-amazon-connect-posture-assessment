@@ -278,7 +278,7 @@ _C = FindingDisposition.CONTROL
 _M = FindingDisposition.MANUAL_REVIEW
 _I = FindingDisposition.INFORMATIONAL
 _S = Pillar.SECURITY
-_R = Pillar.RESILIENCE
+_R = Pillar.RELIABILITY
 _CO = Pillar.COST_OPTIMIZATION
 _O = Pillar.OPERATIONAL_EXCELLENCE
 _P = Pillar.PERFORMANCE_EFFICIENCY
@@ -851,7 +851,7 @@ _CONTROLS = (
             "This is applicability inventory; absence of ACGR is an architecture choice and is not a resilience failure.",
             "Confirm complete TDG discovery and, when present, evaluate identity, lifecycle, traffic, exercise, and number-binding controls.",
         ),
-        _base_executor("resilience_advanced_checks", "ACGRConfigurationCheck"),
+        _base_executor("reliability_advanced_checks", "ACGRConfigurationCheck"),
         False,
     ),
     _control(
@@ -868,7 +868,7 @@ _CONTROLS = (
             "A failure directly identifies an ACGR instance whose declared identity mode is not SAML.",
             "Configure and validate SAML for the ACGR instance, then test Global Sign-in and agent access in both regions.",
         ),
-        _base_executor("resilience_advanced_checks", "ACGRIdentityManagementCheck"),
+        _base_executor("reliability_advanced_checks", "ACGRIdentityManagementCheck"),
         False,
     ),
     _control(
@@ -885,7 +885,7 @@ _CONTROLS = (
             "A failure proves at least one discovered TDG reports a non-ACTIVE or unknown lifecycle state.",
             "Resolve each TDG lifecycle error and rerun until all complete detail reads report ACTIVE, then test traffic separately.",
         ),
-        _base_executor("resilience_advanced_checks", "ACGRTrafficDistributionGroupStatusCheck"),
+        _base_executor("reliability_advanced_checks", "ACGRTrafficDistributionGroupStatusCheck"),
         False,
     ),
     _control(
@@ -902,7 +902,7 @@ _CONTROLS = (
             "PASS means complete distribution evidence was collected; SKIPPED means discovery or any TDG distribution evidence was incomplete or denied; NOT_APPLICABLE means no ACGR TDG was discovered.",
             "Confirm the chosen recovery design against workload objectives, then exercise traffic movement and regional dependencies separately.",
         ),
-        _base_executor("resilience_advanced_checks", "ACGRTrafficDistributionCheck"),
+        _base_executor("reliability_advanced_checks", "ACGRTrafficDistributionCheck"),
         False,
     ),
     _control(
@@ -919,7 +919,7 @@ _CONTROLS = (
             "PASS means at least one event matched an assessed TDG; FAIL means the complete lookup contained no match, including when candidates were unrelated or unscopable; SKIPPED means TDG discovery, pagination, or access prevented complete evaluation.",
             "Review the matched TDG and percentage change, then retain an operational test record proving calls, agents, and regional dependencies worked.",
         ),
-        _base_executor("resilience_advanced_checks", "ACGRFailoverTestCheck"),
+        _base_executor("reliability_advanced_checks", "ACGRFailoverTestCheck"),
         False,
     ),
     _control(
@@ -936,7 +936,7 @@ _CONTROLS = (
             "A direct instance binding is a failover-scope review candidate rather than an automatic defect.",
             "Inventory every expected number, document regional exceptions, and bind required global numbers to the intended TDG before failover testing.",
         ),
-        _base_executor("resilience_advanced_checks", "ACGRPhoneNumberBindingCheck"),
+        _base_executor("reliability_advanced_checks", "ACGRPhoneNumberBindingCheck"),
         False,
     ),
     _control(
@@ -953,7 +953,7 @@ _CONTROLS = (
             "PASS means every required voice metric has a qualifying instance-specific metric alarm; rejected candidates are counted by wrong instance, missing or wrong dimensions, disabled actions, and absent action targets.",
             "Verify thresholds, missing-data behavior, action ownership, and runtime delivery for each qualifying alarm, and test the notification path separately.",
         ),
-        _base_executor("resilience_advanced_checks", "CloudWatchAlarmMonitoringCheck"),
+        _base_executor("reliability_advanced_checks", "CloudWatchAlarmMonitoringCheck"),
         False,
     ),
     _control(
@@ -970,7 +970,7 @@ _CONTROLS = (
             "This inventory cannot declare a domestic-only contact center deficient or resilient.",
             "Review actual carriers, number targets, business geography, ACGR design, and tested failover paths outside this country summary.",
         ),
-        _base_executor("resilience_advanced_checks", "CarrierDiversityCheck"),
+        _base_executor("reliability_advanced_checks", "CarrierDiversityCheck"),
         False,
     ),
     _control(
@@ -987,7 +987,7 @@ _CONTROLS = (
             "This is a maintainability inventory, not proof of a resilience defect.",
             "For each literal, decide whether it varies by environment/region; externalize only values with a real portability requirement.",
         ),
-        _base_executor("resilience_advanced_checks", "HardcodedRoutingCheck"),
+        _base_executor("reliability_advanced_checks", "HardcodedRoutingCheck"),
         True,
     ),
     _control(
@@ -1004,7 +1004,7 @@ _CONTROLS = (
             "A failure proves a specific reachable Lambda action lacks an explicit Error transition, regardless of target resolution or Lambda network configuration.",
             "Add and test a caller-safe Error route at every flagged Lambda call site, including timeout, throttle, network, and function-error cases.",
         ),
-        _base_executor("resilience_advanced_checks", "LambdaDependencyRiskCheck"),
+        _base_executor("reliability_advanced_checks", "LambdaDependencyRiskCheck"),
         True,
     ),
     _control(

@@ -366,7 +366,7 @@ REQUIRED_PERMISSIONS: List[str] = [
     "connect:ListLambdaFunctions",
     "connect:ListLexBots",
     # Probed alongside the legacy ListPhoneNumbers because the Caller
-    # Journey Map, cost checks, and several resilience checks all use the
+    # Journey Map, cost checks, and several reliability checks all use the
     # V2 API exclusively — a role with only the V1 permission would pass
     # this smoke test while the Journey Map silently produced nothing.
     "connect:ListPhoneNumbersV2",

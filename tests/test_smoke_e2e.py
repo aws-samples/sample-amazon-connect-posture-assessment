@@ -117,7 +117,7 @@ class TestFullPipelineSmoke:
                 "batch_size": 5,
                 "log_level": "WARNING",
             },
-            "enabled_pillars": ["resilience", "security", "cost_optimization"],
+            "enabled_pillars": ["reliability", "security", "cost_optimization"],
             "enabled_severities": ["critical", "high", "medium", "low"],
             "output": {
                 "format": ["json"],
@@ -172,7 +172,7 @@ class TestCLIConfigurationSmoke:
         assert "global_settings" in config
         assert "enabled_pillars" in config
         assert config["global_settings"]["parallel_execution"] is True
-        assert "resilience" in config["enabled_pillars"]
+        assert "reliability" in config["enabled_pillars"]
         assert "security" in config["enabled_pillars"]
 
     def test_config_validation_passes_on_defaults(self):

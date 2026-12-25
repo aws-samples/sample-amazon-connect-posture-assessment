@@ -1,7 +1,7 @@
 """
-Tests for advanced resilience checks.
+Tests for advanced Reliability-pillar checks.
 
-Covers the ACGR check set (six atomic checks) plus the other resilience
+Covers the ACGR check set (six atomic checks) plus the other reliability
 advanced checks (CloudWatch alarm coverage, carrier diversity, hardcoded
 routing).
 """
@@ -12,7 +12,7 @@ from botocore.exceptions import ClientError
 
 from amazon_connect_assessment.aws_client_factory import AWSClientFactory
 from amazon_connect_assessment.checks.registry import CheckRegistry
-from amazon_connect_assessment.checks.resilience_advanced_checks import (
+from amazon_connect_assessment.checks.reliability_advanced_checks import (
     ACGRConfigurationCheck,
     ACGRFailoverTestCheck,
     ACGRIdentityManagementCheck,
@@ -23,7 +23,7 @@ from amazon_connect_assessment.checks.resilience_advanced_checks import (
     CloudWatchAlarmMonitoringCheck,
     HardcodedRoutingCheck,
     _reset_acgr_cache,
-    register_advanced_resilience_checks,
+    register_advanced_reliability_checks,
 )
 from amazon_connect_assessment.models import (
     CheckStatus,
@@ -1198,11 +1198,11 @@ class TestHardcodedRoutingCheck:
 # ---------------------------------------------------------------------------
 
 
-def test_register_advanced_resilience_checks():
+def test_register_advanced_reliability_checks():
     registry = CheckRegistry()
-    register_advanced_resilience_checks(registry)
+    register_advanced_reliability_checks(registry)
     ids = {c.check_id for c in registry.get_all_checks()}
-    # The full ACGR set (six checks) plus the other advanced resilience checks.
+    # The full ACGR set (six checks) plus the other advanced reliability checks.
     assert {
         "res-acgr-config-001",
         "res-acgr-identity-001",
@@ -1247,7 +1247,7 @@ def test_acgr_context_fetch_is_serialized_per_instance():
     from unittest.mock import Mock
 
     from amazon_connect_assessment.checks.base import CheckContext
-    from amazon_connect_assessment.checks.resilience_advanced_checks import (
+    from amazon_connect_assessment.checks.reliability_advanced_checks import (
         _get_acgr_context,
         _reset_acgr_cache,
     )
@@ -1343,7 +1343,7 @@ def test_acgr_context_different_instances_fetch_concurrently():
     from unittest.mock import Mock
 
     from amazon_connect_assessment.checks.base import CheckContext
-    from amazon_connect_assessment.checks.resilience_advanced_checks import (
+    from amazon_connect_assessment.checks.reliability_advanced_checks import (
         _get_acgr_context,
         _reset_acgr_cache,
     )

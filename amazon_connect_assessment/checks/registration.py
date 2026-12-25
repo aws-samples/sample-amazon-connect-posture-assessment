@@ -3,7 +3,7 @@
 import logging
 from typing import Any, Mapping, Optional, Set
 
-from ..models import Severity
+from ..models import Severity, normalize_pillar_name
 from .control_registry import ExecutionSource, get_atomic_control_registry
 from .registry import CheckRegistry
 
@@ -132,7 +132,7 @@ def register_all_checks(
 
     Selection uses AND semantics in this order: flow-analysis availability,
     pillar, effective declared severity, explicit inclusion, exclusion, and
-    config disablement. IDs and legacy aliases are normalized before filtering.
+    config disablement. Pillar names and control IDs are normalized before filtering.
     """
     from .acxd_checks import register_acxd_checks
     from .ai_agent_security_checks import register_ai_agent_security_checks
@@ -146,7 +146,7 @@ def register_all_checks(
     from .mvp_checks import register_mvp_checks
     from .operational_excellence_checks import register_operational_excellence_checks
     from .performance_efficiency_checks import register_performance_efficiency_checks
-    from .resilience_advanced_checks import register_advanced_resilience_checks
+    from .reliability_advanced_checks import register_advanced_reliability_checks
     from .security_deep_checks import register_security_deep_checks
     from .telephony_fraud_checks import register_telephony_fraud_checks
 
@@ -158,7 +158,7 @@ def register_all_checks(
     register_ai_ops_maturity_checks(registry)
     register_lex_security_checks(registry)
     register_capacity_checks(registry)
-    register_advanced_resilience_checks(registry, include_flow_checks=not skip_flow_analysis)
+    register_advanced_reliability_checks(registry, include_flow_checks=not skip_flow_analysis)
     register_cost_containment_checks(registry, include_flow_checks=not skip_flow_analysis)
     if skip_flow_analysis and "res-hardcoded-routing-001" in registry:
         registry.unregister_check("res-hardcoded-routing-001")
@@ -178,6 +178,7 @@ def register_all_checks(
     )
     registry.set_atomic_control_registry(catalog)
 
+    selected_pillars = {normalize_pillar_name(pillar) for pillar in (pillars or ())}
     included_ids = _normalize_ids(check_ids)
     excluded_ids = _normalize_ids(exclude_check_ids) or set()
     normalized_config = _normalize_config(checks_config)
@@ -224,7 +225,7 @@ def register_all_checks(
         control_id = control.control_id
         if skip_flow_analysis and control.requires_flow_analysis:
             continue
-        if pillars and control.pillar.value not in pillars:
+        if selected_pillars and control.pillar.value not in selected_pillars:
             continue
         if severities and effective_severities[control_id].value not in severities:
             continue

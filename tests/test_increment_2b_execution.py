@@ -217,7 +217,7 @@ def test_journey_multiple_affected_numbers_emit_one_aggregate_outcome_expected_r
     assert len(findings[0].evidence["representative_paths"]) == 2
 
 
-def test_journey_complete_clean_resilience_emits_pass_expected_result():
+def test_journey_complete_clean_reliability_emits_pass_expected_result():
     # Arrange
     path = _path("+18005550101", ["GetParticipantInput", "TransferToQueue"])
 
@@ -251,7 +251,7 @@ def test_journey_no_phone_paths_emit_not_applicable_expected_result():
     assert findings[0].status == CheckStatus.NOT_APPLICABLE
 
 
-def test_journey_incomplete_clean_resilience_emits_skipped_expected_result():
+def test_journey_incomplete_clean_reliability_emits_skipped_expected_result():
     # Arrange
     path = _path("+18005550101", ["GetParticipantInput", "TransferToQueue"])
 

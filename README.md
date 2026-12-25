@@ -1,6 +1,6 @@
 # Amazon Connect Customer Posture Assessment Tool
 
-> Assess Amazon Connect Customer across security, resilience, cost optimization, operational excellence, and performance efficiency using checks informed by AWS Well-Architected best practices.
+> Assess Amazon Connect Customer across security, reliability, cost optimization, operational excellence, and performance efficiency using checks informed by AWS Well-Architected best practices.
 
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/license-MIT--0-green.svg)](LICENSE)
@@ -50,7 +50,7 @@ amazon-connect-assessment --region us-east-1 --output-dir ./reports
 | **68 canonical controls** | One catalog across all five Well-Architected pillars: 64 BaseCheck executors and 4 Journey-backed executors. Every record carries status, disposition, evidence, and methodology so measured controls stay distinct from review candidates and inventory. |
 | **Generative AI coverage** | 9 checks spanning Agentic CX Designer, Connect AI agents (formerly Amazon Q in Connect), and Bedrock. Three Connect-side Agentic CX records inventory the handoff, review escalation intent, and validate error routing without calling Agentic CX APIs or inspecting application internals. See [Generative AI coverage](docs/check-catalog.md#generative-ai-coverage). |
 | **Quota headroom** | Concurrent-call and configuration-object utilization against your real Service Quotas ceilings, with a 90-day growth trend projecting how long the current rate leaves before you hit one. |
-| **Four output formats** | HTML, JSON, CSV, and ASFF for direct ingestion into AWS Security Hub. |
+| **Four output formats** | HTML, JSON, CSV, and ASFF for direct ingestion into AWS Security Hub CSPM. |
 | **Run-over-run comparison** | `--diff` against a previous JSON report shows what was resolved and what is new, so you can track remediation progress. |
 | **Safe by default** | Read-oriented access to assessed resources. The only write path is the opt-in `--s3-output` report upload. |
 
@@ -148,7 +148,7 @@ report remains available offline without a CDN or backend service.
 | Validate configuration and probe AWS access without running assessment checks | `amazon-connect-assessment --dry-run --region us-east-1` |
 | List the unified controls, executors, severities, and dispositions | `amazon-connect-assessment --list-checks` |
 | Assess a single instance | `amazon-connect-assessment --region us-east-1 --instance-id <id>` |
-| Focus on one or more pillars | `amazon-connect-assessment --region us-east-1 --pillars security resilience` |
+| Focus on one or more pillars | `amazon-connect-assessment --region us-east-1 --pillars security reliability` |
 | Report only high-impact findings | `amazon-connect-assessment --region us-east-1 --severity critical high` |
 | Run a specific check | `amazon-connect-assessment --region us-east-1 --checks sec-toll-fraud-001` |
 | Produce every output format | `amazon-connect-assessment --region us-east-1 --output-format html json csv asff` |
@@ -180,7 +180,7 @@ findings set.
 | Pillar | Canonical controls | Representative coverage |
 |---|---:|---|
 | Security | 23 | Storage and KMS encryption, CloudTrail coverage, IAM policy inspection, security profiles, approved origins, identity and MFA, IP-based sign-in control, outbound-calling scope and destinations, toll-fraud cost alerting, toll-fraud review, prompt safety, Lex logs, sensitive data, and journey authentication patterns |
-| Resilience | 18 | Global Resiliency posture, quota headroom and growth, CloudWatch alarms, Agentic CX error/idle-timeout routing, flow error handling, loop detection, Lambda dependencies, and structural journey dead ends |
+| Reliability | 18 | Global Resiliency posture, quota headroom and growth, CloudWatch alarms, Agentic CX error/idle-timeout routing, flow error handling, loop detection, Lambda dependencies, and structural journey dead ends |
 | Cost Optimization | 16 | Claimed-number inventory, self-service containment, callback and data-continuity review, idle configuration, operating hours, premium features, model cost, and phone-reachability scope |
 | Operational Excellence | 8 | Flow logging, early media, voice fallback, Agentic CX handoff inventory and escalation review, unreachable blocks, Connect AI agents knowledge-base health, and Bedrock invocation logging |
 | Performance Efficiency | 3 | Route-aware Lambda inventory, sequential Lambda review, and flow-structure inventory |
@@ -204,7 +204,7 @@ and [Generative AI coverage](docs/check-catalog.md#generative-ai-coverage).
 | **HTML** | `html` (default) | Review and hand-off. Single file including the journey map; readable offline. |
 | **JSON** | `json` | Automation, custom dashboards, and as the baseline for `--diff`. |
 | **CSV** | `csv` | Spreadsheet triage and remediation tracking. |
-| **ASFF** | `asff` | Direct ingestion into AWS Security Hub. |
+| **ASFF** | `asff` | Direct ingestion into AWS Security Hub CSPM. |
 
 Combine formats in one run and control naming with `--output-filename`, which
 supports the `{timestamp}`, `{account_id}`, and `{region}` placeholders. HTML,

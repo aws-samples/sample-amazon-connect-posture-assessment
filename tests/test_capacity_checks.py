@@ -931,7 +931,7 @@ class TestCallVolumeGrowthTrend:
 
 
 class TestRegistration:
-    def test_all_three_checks_register_under_resilience(self):
+    def test_all_three_checks_register_under_reliability(self):
         registry = CheckRegistry()
         register_capacity_checks(registry)
         checks = registry.get_all_checks()
@@ -941,5 +941,5 @@ class TestRegistration:
             "res-quota-growth-001",
         }
         # Well-Architected REL01 owns quota management, so these belong to
-        # Resilience rather than to a separate capacity pillar.
-        assert {c.pillar.value for c in checks} == {"resilience"}
+        # Reliability rather than to a separate capacity pillar.
+        assert {c.pillar.value for c in checks} == {"reliability"}

@@ -14,9 +14,9 @@ from amazon_connect_assessment.checks.cost_containment_checks import (
 )
 from amazon_connect_assessment.checks.registration import register_all_checks
 from amazon_connect_assessment.checks.registry import CheckRegistry
-from amazon_connect_assessment.checks.resilience_advanced_checks import (
+from amazon_connect_assessment.checks.reliability_advanced_checks import (
     LambdaDependencyRiskCheck,
-    register_advanced_resilience_checks,
+    register_advanced_reliability_checks,
 )
 from amazon_connect_assessment.models import CheckStatus, ContactFlow
 from tests.conftest import build_action, build_contact_flow
@@ -915,7 +915,7 @@ def test_delta_check_registrars_include_all_three_checks():
 
     # Act
     register_contact_flow_behavior_checks(registry)
-    register_advanced_resilience_checks(registry)
+    register_advanced_reliability_checks(registry)
     register_cost_containment_checks(registry)
 
     # Assert

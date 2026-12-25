@@ -149,7 +149,7 @@ class TestS3PermissionProbeDiscovery:
 
     def test_required_permissions_includes_list_phone_numbers_v2(self):
         # connect:ListPhoneNumbersV2 underpins the Journey Map, cost
-        # checks, and several resilience checks, but was entirely absent
+        # checks, and several reliability checks, but was entirely absent
         # from the --check-permissions smoke-test list — a role missing
         # only that permission would pass every probe and then see the
         # Journey Map silently produce nothing.
