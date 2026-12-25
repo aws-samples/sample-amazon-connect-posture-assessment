@@ -109,9 +109,10 @@ the pipeline:
   5,000 paths per instance.
 
 The report's Customer Journey Map also lists phone numbers and their voice
-flow associations itself, then, for instances with at least one claimed number,
-reuses the entry points discovered for journey findings. When no journey control is selected, it runs the same discovery
-itself, so excluding journey controls does not skip those API calls.
+flow associations itself and, for every instance, reuses the entry points
+discovered for journey findings. When no journey control is selected, it runs
+the same discovery itself, so excluding journey controls does not skip those
+API calls.
 
 Cycle edges are pruned per path, but the separate iterative structural closure
 still reaches every statically resolvable node. Enumeration is marked incomplete

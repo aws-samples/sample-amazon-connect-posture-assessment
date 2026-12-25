@@ -338,10 +338,10 @@ class AssessmentResult:
     a complete assessment run across one or more Connect instances.
 
     ``journey_map_entries`` powers the Customer Journey Map section of the
-    HTML report. It's a **phone-number-driven** view: one entry per
-    (instance, DID/toll-free) pair with a flow association (resolved
-    via ``connect:ListFlowAssociations`` — see
-    ``AssessmentEngine._compute_journey_map`` for why
+    HTML report. It's an **entry-point** view: one entry per entry point on
+    any channel (phone, SMS, WhatsApp, email, or observed flow) that targets
+    a renderable contact flow (resolved via ``connect:ListFlowAssociations``
+    — see ``AssessmentEngine._compute_journey_map`` for why
     ``ListPhoneNumbersV2``'s ``TargetArn`` cannot be used for this).
     Shape per entry::
 
@@ -359,10 +359,10 @@ class AssessmentResult:
             "fallback_html":          "<div class=\\"journey-fallback\\">...",
         }
 
-    Rationale for phone-first framing: only flows a real inbound number
-    terminates on are worth surfacing as "customer experience" — the
-    rest are subflows, test flows, or AWS-provided templates that no
-    caller ever enters directly.
+    Rationale for entry-point framing: only flows a customer can enter
+    directly are worth surfacing as "customer experience" — the rest are
+    subflows, test flows, or AWS-provided templates that no caller ever
+    enters directly.
     """
 
     assessment_id: str
