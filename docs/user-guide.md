@@ -387,12 +387,12 @@ on any channel.
   between entry points on any channel, zoom and fit without distorting the layout, open a
   node and connector inspector, and export SVG, PNG, or an editable draw.io
   diagram.
-- **Map coverage requires a claimed phone number.** The HTML map adds an
-  instance's SMS, WhatsApp, email, and observed entry points only after it lists
-  that instance's claimed phone numbers and their voice flow associations. An
-  instance with no claimed phone number, or where `ListPhoneNumbersV2` or
-  `ListFlowAssociations` fails, has no map entries even if it has email or chat
-  entry points. Journey findings are not affected: they cover every channel.
+- **Every channel reaches the map.** The HTML map renders each entry point that
+  targets a readable contact flow, independent of phone-number coverage. An
+  instance with no claimed phone number still contributes its SMS, WhatsApp,
+  email, and observed entry points, and a failed or denied `ListPhoneNumbersV2`
+  or voice `ListFlowAssociations` lookup drops only the voice entries it would
+  have supplied; the other channels' entries still appear.
 
 No separate web service or launcher is required — the map is part of the
 standard HTML report. Finding evidence masks phone numbers to the last four

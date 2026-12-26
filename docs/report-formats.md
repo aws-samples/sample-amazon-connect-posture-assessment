@@ -58,8 +58,9 @@ bundle, fonts, report-data JSON, and Journey Map into one offline file. It inclu
 - methodology sections for why the control exists, evidence source, proof
   limitations, developer/admin meaning, and verification criteria;
 - the Customer Journey Map, covering entry points on every channel, when flow
-  analysis is enabled. An instance appears only if it has at least one claimed
-  phone number and its phone-number and voice flow-association lookups succeed.
+  analysis is enabled. Each discovered entry point that targets a readable
+  contact flow appears, including on instances with no claimed phone number or
+  where the phone-number or voice flow-association lookup fails.
 
 The JSON and CSV export actions remain explicitly labeled as full-assessment,
 all-instance exports. Print and PDF output follow the selected report scope.

@@ -895,10 +895,11 @@ class AssessmentEngine:
         are not an entry point (subflows, test flows, internal transfer
         targets, AWS-provided defaults) are deliberately excluded.
 
-        Non-voice entry points are added per instance only after that
-        instance's phone numbers and voice flow associations are listed, so
-        an instance with no claimed number (or a failed lookup) contributes
-        no entries, even if it has email or chat entry points.
+        Voice discovery (``ListPhoneNumbersV2`` and voice
+        ``ListFlowAssociations``) is one input to each instance's entry
+        points, not a precondition: when it returns no numbers or fails, the
+        limitation is recorded and the instance's SMS, WhatsApp, email, and
+        observed entry points are still rendered.
 
         Flow association is resolved via ``connect:ListFlowAssociations``
         across every phone-number resource type it supports (voice, SMS,
@@ -919,9 +920,8 @@ class AssessmentEngine:
 
         Returns ``(entries, status)``:
 
-          * ``entries`` — one dict per (instance, phone number) pair
-            with a flow association on any voice/SMS/WhatsApp channel.
-            Shape::
+          * ``entries`` — one dict per entry point on any channel that
+            targets a renderable contact flow. Shape::
 
                 {
                     "instance_id":            "…",
@@ -1018,7 +1018,7 @@ class AssessmentEngine:
         list_denied_permission: Optional[str] = None
         list_error_first: Optional[str] = None
         instances_seen_numbers = 0
-        instances_with_flow_bound_numbers = 0
+        instances_with_entry_targets = 0
         numbers_bound_to_non_flow = 0  # Point at queues/etc, not flows
 
         # Optional read-only identity enrichment is cached across every flow in
@@ -1030,11 +1030,12 @@ class AssessmentEngine:
         queue_cache: Dict[Tuple[str, str], Optional[Dict[str, Any]]] = {}
 
         for instance in instances:
+            numbers: List[Dict[str, Any]] = []
+            flow_id_by_phone_arn: Dict[str, str] = {}
             try:
                 numbers = self._list_phone_numbers_for_instance(instance)
             except _AccessDeniedListingPhoneNumbers:
                 list_denied_permission = "connect:ListPhoneNumbersV2"
-                continue
             except Exception as e:  # noqa: BLE001
                 list_error_first = list_error_first or f"{instance.display_name}: {e}"
                 self.logger.warning(
@@ -1042,43 +1043,38 @@ class AssessmentEngine:
                     instance.display_name,
                     e,
                 )
-                continue
 
-            if not numbers:
-                continue
-            instances_seen_numbers += 1
-
-            # ListPhoneNumbersV2's TargetArn is the instance/TDG ARN the
-            # number is claimed to, not the flow it's assigned to — see
-            # the docstring above. The number -> flow mapping comes from
-            # ListFlowAssociations, keyed by the number's PhoneNumberArn.
-            try:
-                flow_id_by_phone_arn = self._list_flow_associations_for_instance(instance)
-            except _AccessDeniedListingFlowAssociations:
-                list_denied_permission = "connect:ListFlowAssociations"
-                continue
-            except Exception as e:  # noqa: BLE001
-                list_error_first = list_error_first or f"{instance.display_name}: {e}"
-                self.logger.warning(
-                    "ListFlowAssociations failed for %s: %s",
-                    instance.display_name,
-                    e,
-                )
-                continue
+            if numbers:
+                instances_seen_numbers += 1
+                # ListPhoneNumbersV2's TargetArn is the instance/TDG ARN the
+                # number is claimed to, not the flow it's assigned to — see
+                # the docstring above. The number -> flow mapping comes from
+                # ListFlowAssociations, keyed by the number's PhoneNumberArn.
+                try:
+                    flow_id_by_phone_arn = self._list_flow_associations_for_instance(instance)
+                except _AccessDeniedListingFlowAssociations:
+                    list_denied_permission = "connect:ListFlowAssociations"
+                except Exception as e:  # noqa: BLE001
+                    list_error_first = list_error_first or f"{instance.display_name}: {e}"
+                    self.logger.warning(
+                        "ListFlowAssociations failed for %s: %s",
+                        instance.display_name,
+                        e,
+                    )
 
             flow_by_id = {f.id: f for f in instance.contact_flows}
             # Render each targeted flow only once per instance — many
             # numbers can share a flow (main line + spillover + toll-
             # free all pointing at "Main IVR").
             rendered: Dict[str, Any] = {}
-            instance_has_flow_bound_number = False
+            instance_has_entry_target = False
 
             targets, non_flow = self._journey_map_targets(instance, numbers, flow_id_by_phone_arn)
             numbers_bound_to_non_flow += non_flow
 
             for target in targets:
                 flow_id = target["flow_id"]
-                instance_has_flow_bound_number = True
+                instance_has_entry_target = True
                 flow = flow_by_id.get(flow_id)
                 if flow is None or not flow.content:
                     self.logger.debug(
@@ -1154,8 +1150,8 @@ class AssessmentEngine:
                 }
                 entries.append(entry)
 
-            if instance_has_flow_bound_number:
-                instances_with_flow_bound_numbers += 1
+            if instance_has_entry_target:
+                instances_with_entry_targets += 1
 
         # Deterministic order: instance name, channel, entry type, identifier.
         entries.sort(
@@ -1174,7 +1170,7 @@ class AssessmentEngine:
             list_denied_permission=list_denied_permission,
             list_error_first=list_error_first,
             instances_seen_numbers=instances_seen_numbers,
-            instances_with_flow_bound_numbers=instances_with_flow_bound_numbers,
+            instances_with_entry_targets=instances_with_entry_targets,
             numbers_bound_to_non_flow=numbers_bound_to_non_flow,
         )
         return entries, status
@@ -1576,7 +1572,7 @@ class AssessmentEngine:
         list_denied_permission: Optional[str],
         list_error_first: Optional[str],
         instances_seen_numbers: int,
-        instances_with_flow_bound_numbers: int,
+        instances_with_entry_targets: int,
         numbers_bound_to_non_flow: int,
     ) -> Dict[str, str]:
         """Pick a plain-English explanation for an empty Journey Map."""
@@ -1607,23 +1603,26 @@ class AssessmentEngine:
                 ),
                 "hint": ("First error observed: " + list_error_first),
             }
-        if instances_seen_numbers == 0:
-            return {
-                "reason": "no_phone_numbers_claimed",
-                "message": (
-                    "No inbound phone numbers (DID or toll-free) are "
-                    "claimed on any of the discovered Connect "
-                    "instances. The Journey Map needs at least one "
-                    "number pointing at a contact flow to have "
-                    "something to walk through."
-                ),
-                "hint": (
-                    "Claim at least one number in the Connect console "
-                    "(Channels -> Phone numbers -> Claim a number), "
-                    "point it at your main inbound flow, then re-run."
-                ),
-            }
-        if instances_with_flow_bound_numbers == 0:
+        if instances_with_entry_targets == 0:
+            if instances_seen_numbers == 0:
+                return {
+                    "reason": "no_phone_numbers_claimed",
+                    "message": (
+                        "No inbound phone numbers (DID or toll-free) are "
+                        "claimed on any of the discovered Connect "
+                        "instances, and no other entry points (SMS, "
+                        "WhatsApp, email, or observed chat or task flows) "
+                        "were found. The Journey Map needs at least one "
+                        "entry point pointing at a contact flow to have "
+                        "something to walk through."
+                    ),
+                    "hint": (
+                        "Claim a number in the Connect console (Channels -> "
+                        "Phone numbers -> Claim a number), or associate an "
+                        "SMS, WhatsApp, or email entry point with a contact "
+                        "flow, then re-run."
+                    ),
+                }
             return {
                 "reason": "numbers_do_not_target_flows",
                 "message": (
@@ -1640,20 +1639,20 @@ class AssessmentEngine:
                     "caller should land in."
                 ),
             }
-        # Numbers exist and target flows, but every render was skipped
+        # Entry points exist and target flows, but every render was skipped
         # (empty flow content, parse errors on every entry). This is
         # unusual — surface as a generic message.
         return {
             "reason": "no_renderable_flows",
             "message": (
-                "Phone numbers on this instance target contact flows, "
+                "Entry points on this instance target contact flows, "
                 "but every targeted flow either has no readable content "
                 "or produced an empty diagram. This is almost always a "
                 "permissions or data-shape issue."
             ),
             "hint": (
                 "Confirm `connect:DescribeContactFlow` is granted for "
-                "the flows those numbers target, and re-run."
+                "the flows those entry points target, and re-run."
             ),
         }
 

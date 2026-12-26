@@ -41,8 +41,8 @@ enabled_severities:
 
 # Customer Journey Map — visualization of the contact flows callers can reach.
 # Runs after checks complete and renders one diagram per entry point (phone,
-# SMS, WhatsApp, email, or observed flow) that targets a contact flow, for
-# instances with at least one claimed phone number. Skipped entirely when
+# SMS, WhatsApp, email, or observed flow) that targets a readable contact flow,
+# on every instance regardless of phone-number coverage. Skipped entirely when
 # --skip-flow-analysis is set. (There is no top-N / metric ranking.)
 journey_map:
   # Path-enumeration knobs. NOTE: these are read only by the journey-scoring
