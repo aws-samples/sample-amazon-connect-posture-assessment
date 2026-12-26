@@ -13,21 +13,6 @@ from ..models import CheckStatus, Finding, Pillar, Severity
 from .base import BaseCheck, CheckContext
 
 
-def _skip_incomplete_user_inventory(check: BaseCheck, context: CheckContext) -> Finding | None:
-    inventory = context.instance.user_routing_inventory
-    if inventory is None or inventory.error is None:
-        return None
-    if inventory.error == "access_denied":
-        return check.skipped_for_access_denied(context, "connect:SearchUsers")
-    return check.create_finding(
-        status=CheckStatus.SKIPPED,
-        resource_id=context.instance.instance_id,
-        resource_type="ConnectInstance",
-        description="Skipped: connect:SearchUsers did not return a complete user inventory.",
-        evidence={"evidence_complete": False, "operation": "connect:SearchUsers"},
-    )
-
-
 def _flow_inventory_enabled(context: CheckContext) -> bool:
     return not (
         context.config.get("skip_flow_analysis")
@@ -76,7 +61,7 @@ class UnusedResourcesCheck(BaseCheck):
             Finding: Result of the unused resources check
         """
         instance = context.instance
-        if skipped := _skip_incomplete_user_inventory(self, context):
+        if skipped := self.skipped_for_incomplete_user_inventory(context):
             return skipped
         assignments = instance.user_routing_profile_ids
         user_count = len(assignments)
@@ -237,7 +222,7 @@ class OversizedConfigurationCheck(BaseCheck):
             Finding: Result of the oversized configuration check
         """
         instance = context.instance
-        if skipped := _skip_incomplete_user_inventory(self, context):
+        if skipped := self.skipped_for_incomplete_user_inventory(context):
             return skipped
         user_count = len(instance.user_routing_profile_ids)
 
@@ -391,7 +376,7 @@ class InefficientResourceAllocationCheck(BaseCheck):
             Finding: Result of the inefficient resource allocation check
         """
         instance = context.instance
-        if skipped := _skip_incomplete_user_inventory(self, context):
+        if skipped := self.skipped_for_incomplete_user_inventory(context):
             return skipped
         assignments = instance.user_routing_profile_ids
         user_count = len(assignments)

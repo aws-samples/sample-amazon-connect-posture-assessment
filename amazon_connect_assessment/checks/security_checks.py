@@ -191,19 +191,47 @@ class DataProtectionCheck(BaseCheck):
 
     def execute(self, context: CheckContext) -> Finding:
         instance = context.instance
+        if skipped := self.skipped_for_incomplete_user_inventory(context):
+            return skipped
 
         try:
-            users_without_profile = [u for u in instance.users if not u.security_profile_ids]
+            inventory = instance.user_inventory
+            if inventory is None:
+                usernames = [
+                    user.username for user in instance.users if not user.security_profile_ids
+                ]
+                user_count = len(instance.users)
+                unprofiled_count = len(usernames)
+                targets = usernames[:10]
+                target_label = "Users without a profile"
+            elif inventory.security_profiles_complete:
+                user_count = len(inventory.routing_profile_ids)
+                unprofiled_count = inventory.unprofiled_user_count
+                targets = inventory.unprofiled_user_ids
+                target_label = "Connect user IDs without a profile"
+            else:
+                return self.create_finding(
+                    status=CheckStatus.SKIPPED,
+                    resource_id=instance.instance_id,
+                    resource_type="ConnectInstance",
+                    description=(
+                        "Skipped: connect:SearchUsers did not return security profile "
+                        "assignments for every user."
+                    ),
+                    evidence={"evidence_complete": False, "operation": "connect:SearchUsers"},
+                )
 
             evidence = {
                 "instance_id": instance.instance_id,
-                "users_total": len(instance.users),
-                "users_without_security_profile": len(users_without_profile),
-                "usernames_without_profile": [u.username for u in users_without_profile[:10]],
+                "users_total": user_count,
+                "users_without_security_profile": unprofiled_count,
+                "usernames_without_profile": targets if inventory is None else [],
                 "security_profiles_total": len(instance.security_profiles),
             }
+            if inventory is not None:
+                evidence["user_ids_without_profile"] = targets
 
-            if not instance.users:
+            if user_count == 0:
                 return self.create_finding(
                     status=CheckStatus.PASS,
                     resource_id=instance.instance_id,
@@ -217,13 +245,13 @@ class DataProtectionCheck(BaseCheck):
                     evidence=evidence,
                 )
 
-            if not users_without_profile:
+            if unprofiled_count == 0:
                 return self.create_finding(
                     status=CheckStatus.PASS,
                     resource_id=instance.instance_id,
                     resource_type="ConnectInstance",
                     description=(
-                        f"All {len(instance.users)} user(s) on Connect "
+                        f"All {user_count} user(s) on Connect "
                         f"instance {instance.display_name} have at least "
                         "one security profile assigned. Access control is "
                         "in place at the user level."
@@ -231,20 +259,17 @@ class DataProtectionCheck(BaseCheck):
                     evidence=evidence,
                 )
 
-            username_list = ", ".join(f"`{u}`" for u in evidence["usernames_without_profile"])
-            more_note = (
-                f" (+ {len(users_without_profile) - 10} more)"
-                if len(users_without_profile) > 10
-                else ""
-            )
+            target_list = ", ".join(f"`{target}`" for target in targets)
+            additional_users = unprofiled_count - len(targets)
+            more_note = f" (+ {additional_users} more)" if additional_users else ""
 
             return self.create_finding(
                 status=CheckStatus.FAIL,
                 resource_id=instance.instance_id,
                 resource_type="ConnectInstance",
                 description=(
-                    f"**{len(users_without_profile)} of "  # nosec B608 - Markdown prose, not SQL
-                    f"{len(instance.users)} user(s) on Connect instance "
+                    f"**{unprofiled_count} of "  # nosec B608 - Markdown prose, not SQL
+                    f"{user_count} user(s) on Connect instance "
                     f"{instance.display_name} have no security profile "
                     "assigned.**\n\n"
                     "In Amazon Connect, a security profile is the bag of "
@@ -257,7 +282,7 @@ class DataProtectionCheck(BaseCheck):
                     "creation where the profile step got missed. It's "
                     "also a soft security signal — an unassigned user "
                     "record is a login that shouldn't exist yet.\n\n"
-                    f"**Users without a profile:** {username_list}{more_note}\n\n"
+                    f"**{target_label}:** {target_list}{more_note}\n\n"
                     "**Fix.** For each user, either assign the "
                     "appropriate profile (Agent, Admin, or one you've "
                     "created for their role) or disable/delete the user "
@@ -269,11 +294,11 @@ class DataProtectionCheck(BaseCheck):
                 structured_remediation=Remediation(
                     summary=(
                         f"Assign a security profile to each of the "
-                        f"{len(users_without_profile)} unprofiled user(s), "
+                        f"{unprofiled_count} unprofiled user(s), "
                         "or remove the users if they were created in "
                         "error."
                     ),
-                    target_resources=[u.username for u in users_without_profile[:10]],
+                    target_resources=targets,
                     steps=[
                         RemediationStep(
                             order=1,

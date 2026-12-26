@@ -105,6 +105,10 @@ Each `findings` item includes:
   `proof_limitations`, `developer_admin_meaning`, `verification_criteria`,
   `responsible_function`, and `primary_lens_reference`.
 
+When `security-data-001` completes user discovery, its evidence includes
+`users_total`, `users_without_security_profile`, and
+`user_ids_without_profile` with up to 10 unassigned Connect user IDs.
+
 The additive `summary` fields include `total_records`, `control_findings`,
 `manual_review_findings`, `informational_findings`,
 `manual_review_candidates`, `scored_control_passes`,

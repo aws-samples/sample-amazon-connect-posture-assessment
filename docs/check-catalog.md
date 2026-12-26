@@ -107,6 +107,11 @@ validation. A `Pass` on an informational record means inventory completed.
 | `sec-flow-auth-001` | Contact Flow Authentication Pattern | Low | Manual Review | Journey |
 | `cx-personalization-001` | Personalization & Transfer Analysis | Low | Informational | BaseCheck |
 
+`security-data-001` shares the paginated `connect:SearchUsers` inventory
+with the cost configuration checks. An empty `SecurityProfileIds` list
+identifies an unassigned user. Incomplete pagination or a missing
+assignment field yields SKIPPED.
+
 `sec-storage-001` returns PASS only when every returned destination has verified encryption
 and every storage-type read completes. A failed read or a Kinesis Data Streams or Firehose destination (whose
 encryption is not inspected) returns SKIPPED; an observed unencrypted destination returns

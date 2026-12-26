@@ -1,6 +1,5 @@
 """
-Tests for UnusedResourcesCheck and OversizedConfigurationCheck
-(cost-unused-001 / cost-oversized-001).
+Tests for cost configuration checks and shared Connect user discovery.
 
 Focused on the reviewer-driven changes:
 - Both checks now explicitly frame their findings as operational/
@@ -73,9 +72,11 @@ def _flow(fid):
 
 
 @pytest.fixture
-def cost_assessment_factory():
-    def build(*, skip_flow=False):
-        checks = ["cost-unused-001", "cost-inefficient-001", "cost-oversized-001"]
+def user_inventory_assessment():
+    def build(*, skip_flow=False, security_only=False):
+        checks = ["security-data-001"]
+        if not security_only:
+            checks += ["cost-unused-001", "cost-inefficient-001", "cost-oversized-001"]
         args = create_argument_parser().parse_args(
             [
                 "--checks",
@@ -102,10 +103,10 @@ def cost_assessment_factory():
     "user_count, unused_count, skip_flow",
     [(175, 0, False), (177, 1, True)],
 )
-def test_cost_checks_use_paged_user_routing_inventory(
-    cost_assessment_factory, sample_connect_instance, user_count, unused_count, skip_flow
+def test_checks_share_paged_user_inventory(
+    user_inventory_assessment, sample_connect_instance, user_count, unused_count, skip_flow
 ):
-    engine, factory = cost_assessment_factory(skip_flow=skip_flow)
+    engine, factory = user_inventory_assessment(skip_flow=skip_flow)
     instance = sample_connect_instance
     instance.identity_management_type = "SAML"
     instance.routing_profiles = [_routing_profile(f"rp{i}") for i in range(70)]
@@ -116,6 +117,7 @@ def test_cost_checks_use_paged_user_routing_inventory(
         {
             "Id": f"u{i}",
             "RoutingProfileId": f"rp{i % (70 - unused_count)}",
+            "SecurityProfileIds": ["sp1"],
             "Username": f"test-user-{i}",
         }
         for i in range(user_count)
@@ -156,14 +158,18 @@ def test_cost_checks_use_paged_user_routing_inventory(
     assert findings["cost-oversized-001"].evidence["users_count"] == user_count
     assert "no users" not in unused.description
     assert "no contact flows" not in unused.description + inefficient.description
-    assert "test-user-" not in repr(instance.user_routing_inventory)
+    assert "test-user-" not in repr(instance.user_inventory)
+    security = findings["security-data-001"]
+    assert security.status == CheckStatus.PASS
+    assert security.evidence["users_total"] == user_count
+    assert security.evidence["users_without_security_profile"] == 0
 
 
 @pytest.mark.parametrize("failure", ["unavailable", "access_denied", "repeated_token"])
-def test_cost_checks_skip_incomplete_user_routing_inventory(
-    cost_assessment_factory, sample_connect_instance, failure
+def test_checks_skip_incomplete_user_inventory(
+    user_inventory_assessment, sample_connect_instance, failure
 ):
-    engine, factory = cost_assessment_factory()
+    engine, factory = user_inventory_assessment()
     first_page = {"Users": [{"Id": "u1", "RoutingProfileId": "rp1"}], "NextToken": "page-2"}
     factory.is_access_denied.return_value = failure == "access_denied"
     factory.call_api_with_resilience.side_effect = [
@@ -176,16 +182,16 @@ def test_cost_checks_skip_incomplete_user_routing_inventory(
     engine.analyzers[0].analyze(instance)
     findings = engine.execute_checks(instance)
 
-    assert len(findings) == 3
+    assert len(findings) == 4
     assert all(finding.status == CheckStatus.SKIPPED for finding in findings)
     assert all("connect:SearchUsers" in finding.description for finding in findings)
     assert all("unused_routing_profiles" not in finding.evidence for finding in findings)
 
 
-def test_cost_checks_review_queues_on_confirmed_empty_user_inventory(
-    cost_assessment_factory, sample_connect_instance
+def test_checks_use_confirmed_empty_user_inventory(
+    user_inventory_assessment, sample_connect_instance
 ):
-    engine, factory = cost_assessment_factory()
+    engine, factory = user_inventory_assessment()
     factory.call_api_with_resilience.return_value = {"Users": []}
     sample_connect_instance.queues = [_queue("q1")]
 
@@ -198,6 +204,56 @@ def test_cost_checks_review_queues_on_confirmed_empty_user_inventory(
     assert unused.status == CheckStatus.FAIL
     assert unused.evidence["total_users"] == 0
     assert "Queues configured but no users" in unused.description
+
+    security = findings["security-data-001"]
+    assert security.status == CheckStatus.PASS
+    assert security.evidence["users_total"] == 0
+    assert "no users configured" in security.description
+
+
+def test_security_check_alone_reports_unassigned_users_from_later_page(
+    user_inventory_assessment, sample_connect_instance
+):
+    engine, factory = user_inventory_assessment(skip_flow=True, security_only=True)
+    unassigned_users = [
+        {"Id": f"u{i}", "Username": f"test-user-{i}", "SecurityProfileIds": []} for i in range(12)
+    ]
+    factory.call_api_with_resilience.side_effect = [
+        {"Users": [{"Id": "assigned", "SecurityProfileIds": ["sp1"]}], "NextToken": "page-2"},
+        {"Users": unassigned_users},
+    ]
+
+    engine.analyzers[0].analyze(sample_connect_instance)
+    (finding,) = engine.execute_checks(sample_connect_instance)
+
+    assert factory.call_api_with_resilience.call_count == 2
+    assert finding.status == CheckStatus.FAIL
+    assert finding.evidence["users_total"] == 13
+    assert finding.evidence["users_without_security_profile"] == 12
+    target_ids = [user["Id"] for user in unassigned_users[:10]]
+    assert finding.evidence["user_ids_without_profile"] == target_ids
+    assert finding.structured_remediation.target_resources == target_ids
+    assert "(+ 2 more)" in finding.description
+    assert "test-user-" not in repr(finding)
+
+
+def test_security_check_skips_when_security_profile_fields_are_missing(
+    user_inventory_assessment, sample_connect_instance
+):
+    engine, factory = user_inventory_assessment()
+    factory.call_api_with_resilience.return_value = {
+        "Users": [{"Id": "u1", "RoutingProfileId": "rp1"}]
+    }
+
+    engine.analyzers[0].analyze(sample_connect_instance)
+    findings = {
+        finding.check_id: finding for finding in engine.execute_checks(sample_connect_instance)
+    }
+
+    security = findings["security-data-001"]
+    assert security.status == CheckStatus.SKIPPED
+    assert "security profile assignments for every user" in security.description
+    assert findings["cost-unused-001"].evidence["total_users"] == 1
 
 
 class TestUnusedResourcesCheck:

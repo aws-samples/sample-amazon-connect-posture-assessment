@@ -93,6 +93,7 @@ resolved, the default name falls back to
 | Local report file accessible to unauthorized users | Information Disclosure | Medium | HTML, JSON, and CSV reports are created owner-only (`0o600`). ASFF output and the output directory are created with the process umask (commonly world-readable). Restrict the output directory or umask on shared hosts. |
 | Report tampering after generation | Tampering | Low | Reports are static, point-in-time snapshots with no integrity protection (see [Recommendations](#recommendations-for-future-hardening)). Security Hub CSPM import validates only the ASFF schema; it cannot detect a modified report. |
 | Phone numbers and email addresses disclosed through shared reports | Information Disclosure | Medium | Customer Journey Map entries carry claimed phone, SMS, and WhatsApp numbers and inbound email addresses unmasked in the HTML and JSON reports; only some finding text masks them. Treat reports as sensitive and share them only with people entitled to that configuration. |
+| Connect user identifiers disclosed through shared reports | Information Disclosure | Medium | The assignment check can include up to 10 Connect user IDs per instance for users without a security profile. Share reports only with people entitled to that configuration. |
 
 ### AS-4: S3 report publishing (`--s3-output`)
 

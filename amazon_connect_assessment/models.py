@@ -214,10 +214,13 @@ class User:
 
 
 @dataclass
-class UserRoutingInventory:
-    """Routing assignments from user discovery, without user identifiers."""
+class UserInventory:
+    """Routing assignments and security-profile coverage from user discovery."""
 
     routing_profile_ids: List[Optional[str]] = field(default_factory=list)
+    unprofiled_user_count: int = 0
+    unprofiled_user_ids: List[str] = field(default_factory=list)
+    security_profiles_complete: bool = True
     error: Optional[str] = None
 
 
@@ -270,12 +273,12 @@ class ConnectInstance:
     users: List[User] = field(default_factory=list)
     security_profiles: List[SecurityProfile] = field(default_factory=list)
     integrations: List[Integration] = field(default_factory=list)
-    user_routing_inventory: Optional[UserRoutingInventory] = None
+    user_inventory: Optional[UserInventory] = None
 
     @property
     def user_routing_profile_ids(self) -> List[Optional[str]]:
-        if self.user_routing_inventory is not None:
-            return self.user_routing_inventory.routing_profile_ids
+        if self.user_inventory is not None:
+            return self.user_inventory.routing_profile_ids
         return [user.routing_profile_id for user in self.users]
 
     @property
