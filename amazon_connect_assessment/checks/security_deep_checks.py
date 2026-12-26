@@ -120,13 +120,6 @@ def _normalize_policy_document(document: object) -> dict[str, Any]:
     return parsed
 
 
-def _role_name_from_arn(role_arn: str):
-    """Extract the role name (last path segment) from an IAM role ARN."""
-    if not role_arn or ":role/" not in role_arn:
-        return None
-    return role_arn.split(":role/", 1)[1].split("/")[-1]
-
-
 def _statements(policy_doc: dict[str, Any]) -> List[dict]:
     """Normalize a policy document's Statement and reject malformed content."""
     if "Statement" not in policy_doc:
@@ -139,6 +132,12 @@ def _statements(policy_doc: dict[str, Any]) -> List[dict]:
     ):
         raise ValueError("IAM policy document Statement is not an object or object list")
     return statements
+
+
+# IAM reserves this path for service-linked roles: customers cannot create roles
+# under it, and IAM blocks edits to their permissions. Every role ARN includes its
+# path, so the ARN alone is enough to identify one without calling GetRole.
+_SERVICE_LINKED_ROLE_PATH_PREFIX = "aws-service-role/"
 
 
 def _as_list(value) -> List[str]:
@@ -162,8 +161,8 @@ class IAMServiceRolePolicyCheck(BaseCheck):
             severity=Severity.HIGH,
             description=(
                 "Inspects all inline and attached managed identity-policy documents "
-                "on the Amazon Connect service role for broad wildcard and out-of-scope "
-                "Allow actions."
+                "on a customer-managed Amazon Connect service role for broad wildcard and "
+                "out-of-scope Allow actions. AWS service-linked roles are not applicable."
             ),
         )
 
@@ -317,7 +316,8 @@ class IAMServiceRolePolicyCheck(BaseCheck):
                 ),
             )
 
-        role_name = _role_name_from_arn(instance.service_role)
+        role_resource = instance.service_role.partition(":role/")[2]
+        role_name = role_resource.rsplit("/", 1)[-1]
         if not role_name:
             return self.create_finding(
                 status=CheckStatus.FAIL,
@@ -326,6 +326,24 @@ class IAMServiceRolePolicyCheck(BaseCheck):
                 description=(f"Service role ARN is malformed: {instance.service_role}"),
                 evidence={"service_role": instance.service_role},
                 remediation="Correct the service role ARN on the instance.",
+            )
+
+        if role_resource.startswith(_SERVICE_LINKED_ROLE_PATH_PREFIX):
+            return self.create_finding(
+                status=CheckStatus.NOT_APPLICABLE,
+                resource_id=instance.service_role,
+                resource_type="IAMRole",
+                description=(
+                    f"Service role '{role_name}' is an AWS service-linked role. AWS manages "
+                    "its permissions and IAM does not allow customers to edit them, so "
+                    "least-privilege inspection does not apply."
+                ),
+                evidence={
+                    "service_role": instance.service_role,
+                    "role_name": role_name,
+                    "service_linked_role": True,
+                    "inspection_scope": "AWS manages these service-linked role permissions.",
+                },
             )
 
         broad_violations: list[dict[str, Any]] = []
@@ -455,6 +473,7 @@ class IAMServiceRolePolicyCheck(BaseCheck):
         evidence = {
             "service_role": instance.service_role,
             "role_name": role_name,
+            "service_linked_role": False,
             "inspection_scope": (
                 "Inline and attached managed identity-policy documents on the Amazon "
                 "Connect service role."
@@ -485,7 +504,7 @@ class IAMServiceRolePolicyCheck(BaseCheck):
             )
             return self.create_finding(
                 status=CheckStatus.FAIL,
-                resource_id=instance.instance_id,
+                resource_id=instance.service_role,
                 resource_type="IAMRole",
                 description=(
                     f"Service role '{role_name}' has least-privilege violations: "
@@ -500,7 +519,7 @@ class IAMServiceRolePolicyCheck(BaseCheck):
         if source_failures:
             return self.create_finding(
                 status=CheckStatus.SKIPPED,
-                resource_id=instance.instance_id,
+                resource_id=instance.service_role,
                 resource_type="IAMRole",
                 description=(
                     f"Service role '{role_name}' identity-policy inspection was incomplete, "
@@ -511,7 +530,7 @@ class IAMServiceRolePolicyCheck(BaseCheck):
 
         return self.create_finding(
             status=CheckStatus.PASS,
-            resource_id=instance.instance_id,
+            resource_id=instance.service_role,
             resource_type="IAMRole",
             description=(
                 f"Inspected {len(evaluated)} inline and attached managed identity-policy "
