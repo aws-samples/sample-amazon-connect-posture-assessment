@@ -220,6 +220,11 @@ which made a Connect-managed instance with no MFA anywhere read as reassurance.
 | `cost-self-service-tier-001` | Legacy DTMF-Only Self-Service | Low | Manual Review | BaseCheck |
 | `journey-scope-001` | Dormant Flows Detected | Low | Manual Review | Journey |
 
+The unused resources, inefficient allocation, and oversized configuration
+checks share a paginated `connect:SearchUsers` inventory per instance. The
+checks use user counts and routing-profile assignments and report aggregate
+evidence. They are skipped if the user inventory cannot be read completely.
+
 ### Operational Excellence — 8 controls
 
 | Control ID | Name | Severity | Disposition | Executor |

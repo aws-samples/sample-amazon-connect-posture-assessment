@@ -214,6 +214,14 @@ class User:
 
 
 @dataclass
+class UserRoutingInventory:
+    """Routing assignments from user discovery, without user identifiers."""
+
+    routing_profile_ids: List[Optional[str]] = field(default_factory=list)
+    error: Optional[str] = None
+
+
+@dataclass
 class SecurityProfile:
     """Represents an Amazon Connect security profile configuration."""
 
@@ -262,6 +270,13 @@ class ConnectInstance:
     users: List[User] = field(default_factory=list)
     security_profiles: List[SecurityProfile] = field(default_factory=list)
     integrations: List[Integration] = field(default_factory=list)
+    user_routing_inventory: Optional[UserRoutingInventory] = None
+
+    @property
+    def user_routing_profile_ids(self) -> List[Optional[str]]:
+        if self.user_routing_inventory is not None:
+            return self.user_routing_inventory.routing_profile_ids
+        return [user.routing_profile_id for user in self.users]
 
     @property
     def display_name(self) -> str:

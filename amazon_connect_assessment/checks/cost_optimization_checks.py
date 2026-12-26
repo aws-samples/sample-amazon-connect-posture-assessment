@@ -13,6 +13,28 @@ from ..models import CheckStatus, Finding, Pillar, Severity
 from .base import BaseCheck, CheckContext
 
 
+def _skip_incomplete_user_inventory(check: BaseCheck, context: CheckContext) -> Finding | None:
+    inventory = context.instance.user_routing_inventory
+    if inventory is None or inventory.error is None:
+        return None
+    if inventory.error == "access_denied":
+        return check.skipped_for_access_denied(context, "connect:SearchUsers")
+    return check.create_finding(
+        status=CheckStatus.SKIPPED,
+        resource_id=context.instance.instance_id,
+        resource_type="ConnectInstance",
+        description="Skipped: connect:SearchUsers did not return a complete user inventory.",
+        evidence={"evidence_complete": False, "operation": "connect:SearchUsers"},
+    )
+
+
+def _flow_inventory_enabled(context: CheckContext) -> bool:
+    return not (
+        context.config.get("skip_flow_analysis")
+        or context.config.get("cli", {}).get("skip_flow_analysis")
+    )
+
+
 class UnusedResourcesCheck(BaseCheck):
     """
     Check for unused resources that may be incurring unnecessary costs.
@@ -54,11 +76,15 @@ class UnusedResourcesCheck(BaseCheck):
             Finding: Result of the unused resources check
         """
         instance = context.instance
+        if skipped := _skip_incomplete_user_inventory(self, context):
+            return skipped
+        assignments = instance.user_routing_profile_ids
+        user_count = len(assignments)
 
         try:
             evidence = {
                 "instance_id": instance.instance_id,
-                "total_users": len(instance.users),
+                "total_users": user_count,
                 "total_queues": len(instance.queues),
                 "total_routing_profiles": len(instance.routing_profiles),
                 "total_contact_flows": len(instance.contact_flows),
@@ -73,28 +99,26 @@ class UnusedResourcesCheck(BaseCheck):
             cleanup_recommendations = []
 
             # Check for excessive number of security profiles
-            if len(instance.security_profiles) > len(instance.users) + 2:
+            if len(instance.security_profiles) > user_count + 2:
                 unused_resources.append(
-                    f"Potentially excessive security profiles ({len(instance.security_profiles)} profiles for {len(instance.users)} users)"
+                    f"Potentially excessive security profiles ({len(instance.security_profiles)} profiles for {user_count} users)"
                 )
                 cleanup_recommendations.append("Review and consolidate security profiles")
 
             # Check for users without routing profiles (potentially inactive)
-            users_without_routing = [user for user in instance.users if not user.routing_profile_id]
+            users_without_routing = sum(not profile_id for profile_id in assignments)
 
             if users_without_routing:
-                evidence["users_without_routing_profiles"] = len(users_without_routing)
+                evidence["users_without_routing_profiles"] = users_without_routing
                 unused_resources.append(
-                    f"{len(users_without_routing)} users without routing profiles (potentially inactive)"
+                    f"{users_without_routing} users without routing profiles (potentially inactive)"
                 )
                 cleanup_recommendations.append(
                     "Review users without routing profiles for deactivation"
                 )
 
             # Check for routing profiles without associated users
-            user_routing_profile_ids = {
-                user.routing_profile_id for user in instance.users if user.routing_profile_id
-            }
+            user_routing_profile_ids = {profile_id for profile_id in assignments if profile_id}
 
             unused_routing_profiles = [
                 rp for rp in instance.routing_profiles if rp.id not in user_routing_profile_ids
@@ -118,14 +142,16 @@ class UnusedResourcesCheck(BaseCheck):
                 )
 
             # Check for minimal usage patterns (MVP implementation)
-            if len(instance.users) == 0 and len(instance.queues) > 0:
+            if user_count == 0 and len(instance.queues) > 0:
                 unused_resources.append(
                     "Queues configured but no users - potential unused resources"
                 )
                 cleanup_recommendations.append("Remove unused queues or add users")
 
-            if len(instance.contact_flows) == 0 and (
-                len(instance.queues) > 0 or len(instance.users) > 0
+            if (
+                _flow_inventory_enabled(context)
+                and not instance.contact_flows
+                and (instance.queues or user_count)
             ):
                 unused_resources.append(
                     "Users/queues configured but no contact flows - incomplete setup may indicate unused resources"
@@ -211,11 +237,14 @@ class OversizedConfigurationCheck(BaseCheck):
             Finding: Result of the oversized configuration check
         """
         instance = context.instance
+        if skipped := _skip_incomplete_user_inventory(self, context):
+            return skipped
+        user_count = len(instance.user_routing_profile_ids)
 
         try:
             evidence = {
                 "instance_id": instance.instance_id,
-                "users_count": len(instance.users),
+                "users_count": user_count,
                 "queues_count": len(instance.queues),
                 "routing_profiles_count": len(instance.routing_profiles),
                 "contact_flows_count": len(instance.contact_flows),
@@ -226,8 +255,8 @@ class OversizedConfigurationCheck(BaseCheck):
             optimization_recommendations = []
 
             # Check for excessive security profiles relative to users
-            if len(instance.users) > 0:
-                security_profile_ratio = len(instance.security_profiles) / len(instance.users)
+            if user_count > 0:
+                security_profile_ratio = len(instance.security_profiles) / user_count
                 evidence["security_profile_to_user_ratio"] = security_profile_ratio
 
                 if security_profile_ratio > 0.5:  # More than 1 security profile per 2 users
@@ -239,8 +268,8 @@ class OversizedConfigurationCheck(BaseCheck):
                     )
 
             # Check for excessive routing profiles
-            if len(instance.users) > 0:
-                routing_profile_ratio = len(instance.routing_profiles) / len(instance.users)
+            if user_count > 0:
+                routing_profile_ratio = len(instance.routing_profiles) / user_count
                 evidence["routing_profile_to_user_ratio"] = routing_profile_ratio
 
                 if routing_profile_ratio > 0.3:  # More than 1 routing profile per 3 users
@@ -278,11 +307,11 @@ class OversizedConfigurationCheck(BaseCheck):
             # Total component count is still surfaced in evidence below for
             # context, without treating flow count itself as a problem.
             evidence["total_components_for_reference"] = (
-                len(instance.users) + len(instance.queues) + len(instance.routing_profiles)
+                user_count + len(instance.queues) + len(instance.routing_profiles)
             )
 
             # Check for minimal configurations that might indicate over-provisioning
-            if len(instance.users) > 10 and len(instance.queues) == 1:
+            if user_count > 10 and len(instance.queues) == 1:
                 oversizing_issues.append(
                     "Many users configured with only one queue - may indicate over-provisioning"
                 )
@@ -362,11 +391,15 @@ class InefficientResourceAllocationCheck(BaseCheck):
             Finding: Result of the inefficient resource allocation check
         """
         instance = context.instance
+        if skipped := _skip_incomplete_user_inventory(self, context):
+            return skipped
+        assignments = instance.user_routing_profile_ids
+        user_count = len(assignments)
 
         try:
             evidence = {
                 "instance_id": instance.instance_id,
-                "total_components": len(instance.users)
+                "total_components": user_count
                 + len(instance.queues)
                 + len(instance.routing_profiles)
                 + len(instance.contact_flows),
@@ -376,8 +409,8 @@ class InefficientResourceAllocationCheck(BaseCheck):
             optimization_recommendations = []
 
             # Check for unbalanced user-to-queue ratios
-            if len(instance.users) > 0 and len(instance.queues) > 0:
-                user_queue_ratio = len(instance.users) / len(instance.queues)
+            if user_count > 0 and len(instance.queues) > 0:
+                user_queue_ratio = user_count / len(instance.queues)
                 evidence["user_to_queue_ratio"] = user_queue_ratio
 
                 if user_queue_ratio > 10:  # More than 10 users per queue
@@ -396,13 +429,13 @@ class InefficientResourceAllocationCheck(BaseCheck):
                     )
 
             # Check for users without proper routing profile assignments
-            users_with_routing = [user for user in instance.users if user.routing_profile_id]
-            if len(instance.users) > 0:
-                routing_assignment_ratio = len(users_with_routing) / len(instance.users)
+            users_with_routing = sum(bool(profile_id) for profile_id in assignments)
+            if user_count > 0:
+                routing_assignment_ratio = users_with_routing / user_count
                 evidence["users_with_routing_assignment_ratio"] = routing_assignment_ratio
 
                 if routing_assignment_ratio < 1.0:
-                    unassigned_users = len(instance.users) - len(users_with_routing)
+                    unassigned_users = user_count - users_with_routing
                     inefficiency_issues.append(
                         f"{unassigned_users} users without routing profile assignments"
                     )
@@ -412,9 +445,7 @@ class InefficientResourceAllocationCheck(BaseCheck):
 
             # Check for routing profiles without users
             if len(instance.routing_profiles) > 0:
-                user_routing_ids = {
-                    user.routing_profile_id for user in instance.users if user.routing_profile_id
-                }
+                user_routing_ids = {profile_id for profile_id in assignments if profile_id}
                 unused_routing_profiles = [
                     rp for rp in instance.routing_profiles if rp.id not in user_routing_ids
                 ]
@@ -453,10 +484,8 @@ class InefficientResourceAllocationCheck(BaseCheck):
                         )
 
             # Check for component balance
-            total_components = (
-                len(instance.users) + len(instance.queues) + len(instance.routing_profiles)
-            )
-            if total_components > 0:
+            total_components = user_count + len(instance.queues) + len(instance.routing_profiles)
+            if total_components > 0 and _flow_inventory_enabled(context):
                 if len(instance.contact_flows) == 0:
                     inefficiency_issues.append(
                         "Components configured but no contact flows - incomplete setup"

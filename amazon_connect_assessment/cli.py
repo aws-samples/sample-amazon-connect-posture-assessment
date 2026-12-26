@@ -1139,7 +1139,14 @@ def initialize_assessment_components(config: Dict[str, Any]) -> tuple:
         engine.enable_checkpoints(False)
 
     # Add analyzers
-    engine.add_analyzer(ConnectInstanceAnalyzer(aws_client_factory))
+    discover_user_routing = bool(
+        {"cost-unused-001", "cost-inefficient-001", "cost-oversized-001"}.intersection(
+            check_registry.list_check_ids()
+        )
+    )
+    engine.add_analyzer(
+        ConnectInstanceAnalyzer(aws_client_factory, discover_user_routing=discover_user_routing)
+    )
     if skip_flow:
         logger.info("Skipping ContactFlowAnalyzer because flow analysis is disabled")
     else:

@@ -15,9 +15,19 @@ Focused on the reviewer-driven changes:
   profile / queue relative to users) is otherwise unchanged.
 """
 
+from unittest.mock import Mock, call, patch
+
+import pytest
+
 from amazon_connect_assessment.checks.cost_optimization_checks import (
     OversizedConfigurationCheck,
     UnusedResourcesCheck,
+)
+from amazon_connect_assessment.cli import (
+    ConfigurationManager,
+    create_argument_parser,
+    initialize_assessment_components,
+    merge_cli_args_with_config,
 )
 from amazon_connect_assessment.models import (
     CheckStatus,
@@ -60,6 +70,134 @@ def _flow(fid):
         state="ACTIVE",
         content=build_contact_flow([build_action("a1", "DisconnectParticipant")]),
     )
+
+
+@pytest.fixture
+def cost_assessment_factory():
+    def build(*, skip_flow=False):
+        checks = ["cost-unused-001", "cost-inefficient-001", "cost-oversized-001"]
+        args = create_argument_parser().parse_args(
+            [
+                "--checks",
+                *checks,
+                "--no-checkpoints",
+                "--sequential",
+                *(["--skip-flow-analysis"] if skip_flow else []),
+            ]
+        )
+        config = ConfigurationManager().load_config()
+        config["checks"] = {}
+        config = merge_cli_args_with_config(args, config)
+        factory = Mock()
+        factory.describe_connect_instance_resilient.return_value = {"Instance": {}}
+        factory.is_access_denied.return_value = False
+        with patch("amazon_connect_assessment.cli.AWSClientFactory", return_value=factory):
+            engine, _, _ = initialize_assessment_components(config)
+        return engine, factory
+
+    return build
+
+
+@pytest.mark.parametrize(
+    "user_count, unused_count, skip_flow",
+    [(175, 0, False), (177, 1, True)],
+)
+def test_cost_checks_use_paged_user_routing_inventory(
+    cost_assessment_factory, sample_connect_instance, user_count, unused_count, skip_flow
+):
+    engine, factory = cost_assessment_factory(skip_flow=skip_flow)
+    instance = sample_connect_instance
+    instance.identity_management_type = "SAML"
+    instance.routing_profiles = [_routing_profile(f"rp{i}") for i in range(70)]
+    instance.queues = [_queue(f"q{i}") for i in range(20)]
+    instance.security_profiles = [_security_profile(f"sp{i}") for i in range(5)]
+    instance.contact_flows = [] if skip_flow else [_flow("f1")]
+    users = [
+        {
+            "Id": f"u{i}",
+            "RoutingProfileId": f"rp{i % (70 - unused_count)}",
+            "Username": f"test-user-{i}",
+        }
+        for i in range(user_count)
+    ]
+    factory.call_api_with_resilience.side_effect = [
+        {"Users": users[:60], "NextToken": "page-2"},
+        {"Users": users[60:]},
+    ]
+
+    engine.analyzers[0].analyze(instance)
+    findings = {finding.check_id: finding for finding in engine.execute_checks(instance)}
+
+    assert factory.call_api_with_resilience.call_args_list == [
+        call(
+            factory.get_connect_client.return_value,
+            "search_users",
+            "connect",
+            InstanceId=instance.instance_id,
+            MaxResults=500,
+        ),
+        call(
+            factory.get_connect_client.return_value,
+            "search_users",
+            "connect",
+            InstanceId=instance.instance_id,
+            MaxResults=500,
+            NextToken="page-2",
+        ),
+    ]
+    unused = findings["cost-unused-001"]
+    inefficient = findings["cost-inefficient-001"]
+    expected_status = CheckStatus.FAIL if unused_count else CheckStatus.PASS
+    assert unused.status == inefficient.status == expected_status
+    assert unused.evidence["total_users"] == user_count
+    assert unused.evidence.get("unused_routing_profiles", 0) == unused_count
+    assert inefficient.evidence.get("unused_routing_profiles_count", 0) == unused_count
+    assert inefficient.evidence["users_with_routing_assignment_ratio"] == 1.0
+    assert findings["cost-oversized-001"].evidence["users_count"] == user_count
+    assert "no users" not in unused.description
+    assert "no contact flows" not in unused.description + inefficient.description
+    assert "test-user-" not in repr(instance.user_routing_inventory)
+
+
+@pytest.mark.parametrize("failure", ["unavailable", "access_denied", "repeated_token"])
+def test_cost_checks_skip_incomplete_user_routing_inventory(
+    cost_assessment_factory, sample_connect_instance, failure
+):
+    engine, factory = cost_assessment_factory()
+    first_page = {"Users": [{"Id": "u1", "RoutingProfileId": "rp1"}], "NextToken": "page-2"}
+    factory.is_access_denied.return_value = failure == "access_denied"
+    factory.call_api_with_resilience.side_effect = [
+        first_page,
+        first_page if failure == "repeated_token" else RuntimeError("request failed"),
+    ]
+    instance = sample_connect_instance
+    instance.routing_profiles = [_routing_profile("rp1"), _routing_profile("rp2")]
+
+    engine.analyzers[0].analyze(instance)
+    findings = engine.execute_checks(instance)
+
+    assert len(findings) == 3
+    assert all(finding.status == CheckStatus.SKIPPED for finding in findings)
+    assert all("connect:SearchUsers" in finding.description for finding in findings)
+    assert all("unused_routing_profiles" not in finding.evidence for finding in findings)
+
+
+def test_cost_checks_review_queues_on_confirmed_empty_user_inventory(
+    cost_assessment_factory, sample_connect_instance
+):
+    engine, factory = cost_assessment_factory()
+    factory.call_api_with_resilience.return_value = {"Users": []}
+    sample_connect_instance.queues = [_queue("q1")]
+
+    engine.analyzers[0].analyze(sample_connect_instance)
+    findings = {
+        finding.check_id: finding for finding in engine.execute_checks(sample_connect_instance)
+    }
+
+    unused = findings["cost-unused-001"]
+    assert unused.status == CheckStatus.FAIL
+    assert unused.evidence["total_users"] == 0
+    assert "Queues configured but no users" in unused.description
 
 
 class TestUnusedResourcesCheck:

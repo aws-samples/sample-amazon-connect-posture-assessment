@@ -8,7 +8,7 @@ across an AWS account, extracting basic instance configuration and metadata.
 import logging
 from typing import Any, Dict, List
 
-from ..models import ConnectInstance
+from ..models import ConnectInstance, UserRoutingInventory
 from .base import BaseAnalyzer
 
 
@@ -21,16 +21,24 @@ class ConnectInstanceAnalyzer(BaseAnalyzer):
     service roles, and operational status.
     """
 
-    def __init__(self, aws_client_factory, config: Dict[str, Any] = None):
+    def __init__(
+        self,
+        aws_client_factory,
+        config: Dict[str, Any] = None,
+        *,
+        discover_user_routing: bool = False,
+    ):
         """
         Initialize the Connect Instance Analyzer.
 
         Args:
             aws_client_factory: AWSClientFactory instance for AWS service clients
             config: Optional configuration dictionary for analyzer behavior
+            discover_user_routing: Collect assignments for selected cost checks
         """
         super().__init__(aws_client_factory, config)
         self.logger = logging.getLogger("analyzer.ConnectInstanceAnalyzer")
+        self.discover_user_routing = discover_user_routing
 
     def discover_instances(self) -> List[ConnectInstance]:
         """
@@ -153,6 +161,9 @@ class ConnectInstanceAnalyzer(BaseAnalyzer):
         try:
             self.logger.debug(f"Analyzing instance {instance.instance_id}")
 
+            if self.discover_user_routing:
+                instance.user_routing_inventory = self._discover_user_routing(instance.instance_id)
+
             # Refresh instance details to ensure we have the latest information
             detailed_info = self._get_instance_details(instance.instance_id)
 
@@ -174,6 +185,26 @@ class ConnectInstanceAnalyzer(BaseAnalyzer):
         except Exception as e:
             self.logger.error(f"Failed to analyze instance {instance.instance_id}: {str(e)}")
             raise
+
+    def _discover_user_routing(self, instance_id: str) -> UserRoutingInventory:
+        assignments: Dict[str, str | None] = {}
+        try:
+            for page in self.paginate_api_resilient(
+                self.connect_client,
+                "search_users",
+                "connect",
+                InstanceId=instance_id,
+                MaxResults=500,
+            ):
+                for user in page.get("Users") or []:
+                    assignments[user["Id"]] = user.get("RoutingProfileId")
+        except Exception as error:
+            if self.aws_client_factory.is_access_denied(error):
+                return UserRoutingInventory(error="access_denied")
+            self.logger.warning("User routing inventory unavailable for instance %s", instance_id)
+            return UserRoutingInventory(error="incomplete")
+
+        return UserRoutingInventory(routing_profile_ids=list(assignments.values()))
 
     def get_instance_summary(self, instance: ConnectInstance) -> Dict[str, Any]:
         """

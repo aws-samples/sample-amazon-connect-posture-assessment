@@ -297,6 +297,10 @@ python -m amazon_connect_assessment.cli \
   --config config/assessment_config.yaml
 ```
 
+With `--skip-flow-analysis`, the unused resources, inefficient allocation,
+and oversized configuration checks still read non-flow inventory when
+selected. Their results omit heuristics that require a contact flow count.
+
 Use `python -m amazon_connect_assessment.cli --help` for the complete CLI reference,
 including control selection, worker controls, retries, logging, checkpoints,
 configuration inspection, and report options.
