@@ -8,7 +8,7 @@ across an AWS account, extracting basic instance configuration and metadata.
 import logging
 from typing import Any, Dict, List
 
-from ..models import ConnectInstance
+from ..models import ConnectInstance, UserInventory
 from .base import BaseAnalyzer
 
 
@@ -21,16 +21,24 @@ class ConnectInstanceAnalyzer(BaseAnalyzer):
     service roles, and operational status.
     """
 
-    def __init__(self, aws_client_factory, config: Dict[str, Any] = None):
+    def __init__(
+        self,
+        aws_client_factory,
+        config: Dict[str, Any] = None,
+        *,
+        discover_users: bool = False,
+    ):
         """
         Initialize the Connect Instance Analyzer.
 
         Args:
             aws_client_factory: AWSClientFactory instance for AWS service clients
             config: Optional configuration dictionary for analyzer behavior
+            discover_users: Collect assignments for selected cost and security checks
         """
         super().__init__(aws_client_factory, config)
         self.logger = logging.getLogger("analyzer.ConnectInstanceAnalyzer")
+        self.discover_users = discover_users
 
     def discover_instances(self) -> List[ConnectInstance]:
         """
@@ -153,6 +161,9 @@ class ConnectInstanceAnalyzer(BaseAnalyzer):
         try:
             self.logger.debug(f"Analyzing instance {instance.instance_id}")
 
+            if self.discover_users:
+                instance.user_inventory = self._discover_users(instance.instance_id)
+
             # Refresh instance details to ensure we have the latest information
             detailed_info = self._get_instance_details(instance.instance_id)
 
@@ -174,6 +185,38 @@ class ConnectInstanceAnalyzer(BaseAnalyzer):
         except Exception as e:
             self.logger.error(f"Failed to analyze instance {instance.instance_id}: {str(e)}")
             raise
+
+    def _discover_users(self, instance_id: str) -> UserInventory:
+        assignments: Dict[str, tuple[str | None, int | None]] = {}
+        try:
+            for page in self.paginate_api_resilient(
+                self.connect_client,
+                "search_users",
+                "connect",
+                InstanceId=instance_id,
+                MaxResults=500,
+            ):
+                for user in page.get("Users") or []:
+                    profile_ids = user.get("SecurityProfileIds")
+                    assignments[user["Id"]] = (
+                        user.get("RoutingProfileId"),
+                        len(profile_ids) if isinstance(profile_ids, list) else None,
+                    )
+        except Exception as error:
+            if self.aws_client_factory.is_access_denied(error):
+                return UserInventory(error="access_denied")
+            self.logger.warning("User inventory unavailable for instance %s", instance_id)
+            return UserInventory(error="incomplete")
+
+        unprofiled_users = [
+            user_id for user_id, (_, profile_count) in assignments.items() if profile_count == 0
+        ]
+        return UserInventory(
+            routing_profile_ids=[routing_profile for routing_profile, _ in assignments.values()],
+            unprofiled_user_count=len(unprofiled_users),
+            unprofiled_user_ids=unprofiled_users[:10],
+            security_profiles_complete=all(count is not None for _, count in assignments.values()),
+        )
 
     def get_instance_summary(self, instance: ConnectInstance) -> Dict[str, Any]:
         """

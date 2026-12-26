@@ -311,10 +311,10 @@ _CONTROLS = (
         _C,
         _methodology(
             "Every discovered Connect user must have at least one security profile to establish an explicit permission boundary.",
-            "The executor inspects security_profile_ids on users supplied by instance discovery.",
-            "It cannot prove completeness when user discovery is empty or partial, and it does not evaluate the permissions inside assigned profiles.",
-            "A failure identifies a discovered user without an assignment; a pass covers only the user records available to the assessment.",
-            "Complete ListUsers/DescribeUser discovery, assign an appropriate least-privilege profile to each user, and rerun with no unassigned users.",
+            "The executor inspects SecurityProfileIds on each user returned by paginated Connect SearchUsers results.",
+            "The check skips if user discovery is incomplete or an assignment field is missing. It does not evaluate permissions inside assigned profiles.",
+            "A failure identifies a discovered user without an assignment. A pass confirms every discovered user has at least one profile, or that the inventory is empty.",
+            "Complete SearchUsers discovery, assign an appropriate least-privilege profile to each unassigned user, and rerun the assessment.",
         ),
         _base_executor("security_checks", "DataProtectionCheck"),
         False,
@@ -328,7 +328,7 @@ _CONTROLS = (
         _M,
         _methodology(
             "Loose users, queues, routing profiles, and security profiles can indicate unfinished or ownerless configuration that merits cleanup review.",
-            "The check cross-references discovered collection counts and direct user routing-profile assignments.",
+            "The check cross-references discovered collection counts and direct user routing-profile assignments from paginated Connect SearchUsers results.",
             "Count ratios and missing direct assignments do not prove a resource is unused, unreferenced by flows, or safe to remove; these objects have no per-resource charge.",
             "Treat each item as an administrative-hygiene candidate, not as measured savings or deletion authorization.",
             "Trace assignments, flow references, traffic, seasonal/DR purpose, and ownership for every candidate before retaining or removing it.",
@@ -345,7 +345,7 @@ _CONTROLS = (
         _M,
         _methodology(
             "Unusual user, queue, routing-profile, integration, and flow ratios can reveal a configuration shape that needs operational explanation.",
-            "The executor applies local thresholds to the enriched instance collections and direct routing-profile IDs.",
+            "The executor applies local thresholds to the enriched instance collections and direct routing-profile IDs from paginated Connect SearchUsers results.",
             "The thresholds are not AWS limits or cost measurements, and incomplete discovery can distort every ratio.",
             "A failure is a solution-architecture review lead; it does not establish inefficiency or a billable waste condition.",
             "Reconcile each ratio with queue membership, staffing, traffic, integration purpose, and the documented modular-flow design.",
@@ -362,7 +362,7 @@ _CONTROLS = (
         _M,
         _methodology(
             "High profile-to-user or queue-to-profile ratios can signal duplicated configuration that is harder to maintain.",
-            "The check computes security-profile/user, routing-profile/user, and queue/routing-profile ratios from discovered resources.",
+            "The check computes security-profile/user, routing-profile/user, and queue/routing-profile ratios from discovered resources, including the count from paginated Connect SearchUsers results.",
             "Its numeric cutoffs are local heuristics, ignore permission and routing semantics, and do not represent Connect pricing or service quotas.",
             "The result asks administrators to justify or simplify the configuration; it does not prove over-provisioning.",
             "Compare flagged ratios with the operating model and consolidate only objects proven behaviorally equivalent and dependency-free.",

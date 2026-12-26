@@ -107,6 +107,11 @@ validation. A `Pass` on an informational record means inventory completed.
 | `sec-flow-auth-001` | Contact Flow Authentication Pattern | Low | Manual Review | Journey |
 | `cx-personalization-001` | Personalization & Transfer Analysis | Low | Informational | BaseCheck |
 
+`security-data-001` shares the paginated `connect:SearchUsers` inventory
+with the cost configuration checks. An empty `SecurityProfileIds` list
+identifies an unassigned user. Incomplete pagination or a missing
+assignment field yields SKIPPED.
+
 `sec-storage-001` returns PASS only when every returned destination has verified encryption
 and every storage-type read completes. A failed read or a Kinesis Data Streams or Firehose destination (whose
 encryption is not inspected) returns SKIPPED; an observed unencrypted destination returns
@@ -219,6 +224,11 @@ which made a Connect-managed instance with no MFA anywhere read as reassurance.
 | `cost-data-continuity-001` | IVR-to-Agent Data Continuity | Medium | Manual Review | BaseCheck |
 | `cost-self-service-tier-001` | Legacy DTMF-Only Self-Service | Low | Manual Review | BaseCheck |
 | `journey-scope-001` | Dormant Flows Detected | Low | Manual Review | Journey |
+
+The unused resources, inefficient allocation, and oversized configuration
+checks share a paginated `connect:SearchUsers` inventory per instance. The
+checks use user counts and routing-profile assignments and report aggregate
+evidence. They are skipped if the user inventory cannot be read completely.
 
 ### Operational Excellence — 8 controls
 

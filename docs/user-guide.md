@@ -297,6 +297,10 @@ python -m amazon_connect_assessment.cli \
   --config config/assessment_config.yaml
 ```
 
+With `--skip-flow-analysis`, the unused resources, inefficient allocation,
+and oversized configuration checks still read non-flow inventory when
+selected. Their results omit heuristics that require a contact flow count.
+
 Use `python -m amazon_connect_assessment.cli --help` for the complete CLI reference,
 including control selection, worker controls, retries, logging, checkpoints,
 configuration inspection, and report options.
@@ -395,8 +399,9 @@ standard HTML report. Finding evidence masks phone numbers to the last four
 digits and email addresses to their first character and domain
 (`j***@example.com`), but the Customer Journey Map data
 embedded in the HTML and JSON reports contains each entry point in full: every
-claimed phone, SMS, or WhatsApp number, and every inbound email address. Treat reports as
-sensitive.
+claimed phone, SMS, or WhatsApp number, and every inbound email address.
+The user security profile assignment check can include Connect user IDs for
+users without a profile. Treat reports as sensitive.
 
 ### Scope and drill-downs
 

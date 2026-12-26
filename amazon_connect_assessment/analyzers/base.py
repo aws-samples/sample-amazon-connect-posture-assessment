@@ -108,6 +108,7 @@ class BaseAnalyzer(ABC):
     ) -> Iterator[Dict[str, Any]]:
         """Yield all pages from a token-based API through the resilience layer."""
         request_kwargs = dict(kwargs)
+        seen_tokens = set()
 
         while True:
             response = self.call_api_resilient(
@@ -121,6 +122,9 @@ class BaseAnalyzer(ABC):
             next_token = response.get("NextToken")
             if not next_token:
                 return
+            if next_token in seen_tokens:
+                raise ValueError(f"Repeated NextToken from {operation_name}")
+            seen_tokens.add(next_token)
             request_kwargs["NextToken"] = next_token
 
     @staticmethod

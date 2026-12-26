@@ -248,7 +248,8 @@ POLICY_STATEMENTS: List[Dict[str, object]] = [
             # Toll-fraud controls (sec-ip-access-001, sec-outbound-scope-001,
             # sec-outbound-dest-001). Authentication profiles carry the
             # instance's IP-based access control; SearchUsers maps users to
-            # security profiles. SearchContacts/DescribeContact read recent
+            # security profiles for the assignment check and supplies user routing
+            # assignments for the cost checks. SearchContacts/DescribeContact read recent
             # outbound contact records: dialed numbers are reduced to their
             # country calling code in memory and never stored or reported.
             "connect:ListAuthenticationProfiles",
