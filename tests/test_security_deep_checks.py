@@ -23,6 +23,7 @@ from amazon_connect_assessment.checks.security_deep_checks import (
     register_security_deep_checks,
 )
 from amazon_connect_assessment.models import CheckStatus, Severity
+from amazon_connect_assessment.score_policy import FindingScoreClassification, classify_finding
 
 
 def _denied():
@@ -194,12 +195,85 @@ class TestIAMServiceRolePolicyCheck:
         f.list_attached_role_policies_resilient.return_value = {"AttachedPolicies": []}
         finding = IAMServiceRolePolicyCheck().execute(make_check_context())
         assert finding.status == CheckStatus.PASS
+        assert finding.resource_id == "arn:aws:iam::123456789012:role/ConnectServiceRole"
+        assert finding.resource_type == "IAMRole"
+        assert finding.evidence["service_linked_role"] is False
 
     def test_access_denied_skips(self, make_check_context, mock_aws_client_factory):
         _wire_real_access_denied(mock_aws_client_factory)
         mock_aws_client_factory.list_role_policies_resilient.side_effect = _denied()
         finding = IAMServiceRolePolicyCheck().execute(make_check_context())
         assert finding.status == CheckStatus.SKIPPED
+        assert finding.resource_id == "arn:aws:iam::123456789012:role/ConnectServiceRole"
+
+    def test_service_linked_role_is_not_applicable_and_not_inspected(
+        self, make_check_context, mock_aws_client_factory, sample_connect_instance
+    ):
+        # Issue #32: the Connect SLR carries AWS-managed and Connect-added inline
+        # policies with broad grants that customers cannot change.
+        slr_arn = (
+            "arn:aws:iam::123456789012:role/aws-service-role/connect.amazonaws.com/"
+            "AWSServiceRoleForAmazonConnect_abc123"
+        )
+        sample_connect_instance.service_role = slr_arn
+        f = mock_aws_client_factory
+        f.list_role_policies_resilient.return_value = {"PolicyNames": ["inline1"]}
+        f.get_role_policy_resilient.return_value = {
+            "PolicyDocument": {"Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]}
+        }
+        f.list_attached_role_policies_resilient.return_value = {"AttachedPolicies": []}
+
+        # safe_execute is the engine entry point and stamps the finding's instance_id.
+        finding = IAMServiceRolePolicyCheck().safe_execute(
+            make_check_context(instance=sample_connect_instance)
+        )
+
+        assert finding.status == CheckStatus.NOT_APPLICABLE
+        assert classify_finding(finding) == FindingScoreClassification.NOT_APPLICABLE
+        assert finding.resource_id == slr_arn
+        assert finding.resource_type == "IAMRole"
+        assert finding.instance_id == sample_connect_instance.instance_id
+        assert finding.evidence["service_linked_role"] is True
+        assert "AWSServiceRoleForAmazonConnect_abc123" in finding.description
+        assert "service-linked role" in finding.description
+        assert "AWS manages" in finding.description
+        assert not finding.remediation
+        assert finding.structured_remediation is None
+        f.list_role_policies_resilient.assert_not_called()
+        f.get_role_policy_resilient.assert_not_called()
+        f.list_attached_role_policies_resilient.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "role_arn",
+        [
+            "arn:aws:iam::123456789012:role/service-role/ConnectCustomRole",
+            # Customer paths that merely contain the reserved segment are not SLRs.
+            "arn:aws:iam::123456789012:role/team/aws-service-role/ConnectCustomRole",
+            "arn:aws:iam::123456789012:role/team:role/aws-service-role/ConnectCustomRole",
+            "arn:aws:iam::123456789012:role/my-aws-service-role",
+        ],
+    )
+    def test_customer_managed_role_is_still_inspected(
+        self, make_check_context, mock_aws_client_factory, sample_connect_instance, role_arn
+    ):
+        _wire_real_access_denied(mock_aws_client_factory)
+        sample_connect_instance.service_role = role_arn
+        f = mock_aws_client_factory
+        f.list_role_policies_resilient.return_value = {"PolicyNames": ["inline1"]}
+        f.get_role_policy_resilient.return_value = {
+            "PolicyDocument": {
+                "Statement": [{"Effect": "Allow", "Action": "iam:PassRole", "Resource": "*"}]
+            }
+        }
+        f.list_attached_role_policies_resilient.return_value = {"AttachedPolicies": []}
+
+        finding = IAMServiceRolePolicyCheck().execute(
+            make_check_context(instance=sample_connect_instance)
+        )
+
+        assert finding.status == CheckStatus.FAIL
+        assert finding.resource_id == role_arn
+        assert finding.evidence["service_linked_role"] is False
 
     def test_iam_service_role_risky_attached_policy_fails(
         self, make_check_context, mock_aws_client_factory
