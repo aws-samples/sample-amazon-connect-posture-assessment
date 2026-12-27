@@ -1642,9 +1642,13 @@ class AssessmentEngine:
                         "claimed on any of the discovered Connect "
                         "instances, and no other entry points (SMS, "
                         "WhatsApp, email, or observed chat or task flows) "
-                        "were found. The Journey Map needs at least one "
-                        "entry point pointing at a contact flow to have "
-                        "something to walk through."
+                        "were found that the tool could render. Entry "
+                        "points only count here when the content of the "
+                        "flow they target can be read, so one whose flow "
+                        "is unreadable or unparseable will not appear. The "
+                        "Journey Map needs at least one entry point "
+                        "pointing at a contact flow to have something to "
+                        "walk through."
                     ),
                     "hint": (
                         "Claim a number in the Connect console (Channels -> "
