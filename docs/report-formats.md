@@ -69,6 +69,36 @@ These in-browser exports use the report's own data shape and column set; use
 The report distinguishes measured control failures from review candidates and
 inventory. It shows **Not scored** when the denominator is zero.
 
+### Failed-control severity index
+
+The HTML summary shows a **Failed-control severity index**, stored as
+`stats.risk_score` in the embedded report data. JSON and CSV reports don't
+include it. It's an integer from 0 to 100, calculated for the selected report
+scope:
+
+```text
+risk_score = min(100, floor(sum(weight of each failed control) / (failed controls × 10) × 100))
+```
+
+Only `control` records with `fail` status count: records whose
+`score_classification` is `scored_fail`. Each one is weighted by severity:
+Critical 10, High 7, Medium 4, Low 1. With no failed controls, the index is 0.
+The summary shows it in red at 70 or above.
+
+The index is the average severity of the failed controls, not a count of them.
+Passed controls, skipped controls, errors, Not Applicable records, manual
+reviews, and informational records don't enter it. As a result:
+
+- Fixing failures doesn't lower the index unless the severity mix changes. With
+  ten High failures the index is 70. With eight, it's still 70.
+- Adding lower-severity failures lowers it. One Critical failure gives 100; one
+  Critical plus nine Low failures gives 19.
+- The number of controls assessed has no effect. One High failure gives 70
+  whether 1 or 100 controls were scored.
+
+To track progress, use the failed-control count, the severity breakdown, and
+the scored-control pass rate.
+
 ## JSON
 
 JSON is the complete machine-readable result. Top-level fields are:

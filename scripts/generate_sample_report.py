@@ -6,9 +6,9 @@ before installing anything, and the source for the README screenshot. It is buil
 here from the *live* check registry rather than captured from a real run, so it
 cannot go stale as checks are added, and so it never contains real customer data.
 
-Findings are assigned deterministically from a seeded RNG, which keeps the output
-byte-stable across runs — regenerating after a styling change produces a diff that
-only reflects the styling change.
+Most control outcomes are assigned with a seeded RNG. The journey mapper and
+service-role check run against synthetic data. The output is byte-stable across
+runs with the same seed.
 
     python scripts/generate_sample_report.py
 """
@@ -16,6 +16,7 @@ only reflects the styling change.
 from __future__ import annotations
 
 import argparse
+import logging
 import random
 import sys
 from collections import Counter
@@ -43,7 +44,7 @@ from sample_contact_flows import (  # noqa: E402
 )
 
 from amazon_connect_assessment import __version__  # noqa: E402
-from amazon_connect_assessment.checks.base import BaseCheck  # noqa: E402
+from amazon_connect_assessment.checks.base import BaseCheck, CheckContext  # noqa: E402
 from amazon_connect_assessment.checks.control_registry import (  # noqa: E402
     AtomicControl,
     ExecutionSource,
@@ -197,7 +198,8 @@ def _build_instances() -> list[ConnectInstance]:
             outbound_calls_enabled=True,
             instance_alias="example-contact-center",
             service_role=(
-                f"arn:aws:iam::{SAMPLE_ACCOUNT_ID}:role/aws-service-role/connect.amazonaws.com"
+                f"arn:aws:iam::{SAMPLE_ACCOUNT_ID}:role/aws-service-role/connect.amazonaws.com/"
+                "AWSServiceRoleForAmazonConnect_11111111"
             ),
             status="ACTIVE",
             contact_flows=primary_flows,
@@ -212,6 +214,10 @@ def _build_instances() -> list[ConnectInstance]:
             inbound_calls_enabled=True,
             outbound_calls_enabled=False,
             instance_alias="example-overflow",
+            service_role=(
+                f"arn:aws:iam::{SAMPLE_ACCOUNT_ID}:role/aws-service-role/connect.amazonaws.com/"
+                "AWSServiceRoleForAmazonConnect_22222222"
+            ),
             status="ACTIVE",
             contact_flows=[
                 _flow(
@@ -498,25 +504,36 @@ def build_sample_result(seed: int) -> AssessmentResult:
                 finding = journey_by_instance_and_id[(instance.instance_id, control.control_id)]
             else:
                 check = base_checks[control.control_id]
+                # Keep the seeded outcomes for the other controls stable.
                 status = _status_for(rng, len(findings))
-                finding = Finding(
-                    check_id=control.control_id,
-                    check_name=control.name,
-                    pillar=control.pillar,
-                    severity=control.default_severity,
-                    status=status,
-                    resource_id=instance.instance_id,
-                    resource_type="ConnectInstance",
-                    description=_describe(control, check, status),
-                    remediation=(
-                        check.remediation_template
-                        or "See the check catalog for remediation or review guidance."
-                    ),
-                    evidence=_sample_evidence(control, instance),
-                    disposition=control.disposition,
-                    methodology=control.methodology,
-                    instance_id=instance.instance_id,
-                )
+                if control.control_id == "sec-iam-deep-001":
+                    finding = check.safe_execute(
+                        CheckContext(
+                            instance=instance,
+                            aws_client_factory=_SampleConnect(instance),
+                            config={},
+                            logger=logging.getLogger(__name__),
+                        )
+                    )
+                else:
+                    finding = Finding(
+                        check_id=control.control_id,
+                        check_name=control.name,
+                        pillar=control.pillar,
+                        severity=control.default_severity,
+                        status=status,
+                        resource_id=instance.instance_id,
+                        resource_type="ConnectInstance",
+                        description=_describe(control, check, status),
+                        remediation=(
+                            check.remediation_template
+                            or "See the check catalog for remediation or review guidance."
+                        ),
+                        evidence=_sample_evidence(control, instance),
+                        disposition=control.disposition,
+                        methodology=control.methodology,
+                        instance_id=instance.instance_id,
+                    )
             finding.timestamp = SAMPLE_TIMESTAMP + timedelta(seconds=len(findings))
             findings.append(finding)
 

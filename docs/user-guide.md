@@ -337,6 +337,14 @@ skipped, errored, or was not applicable; disposition explains whether the
 record contributes to posture scoring. Only passed and failed `CONTROL`
 records enter the scored-control denominator.
 
+The summary's **Failed-control severity index** (0–100) is the average severity
+of the failed controls, weighted Critical 10, High 7, Medium 4, and Low 1. Fixing
+failures doesn't lower the index unless the severity mix changes. For example,
+ten or eight High failures both give 70. To measure progress, use the
+failed-control count, the severity breakdown, and the pass rate. See
+[Failed-control severity index](report-formats.md#failed-control-severity-index)
+for the formula.
+
 Each finding includes methodology explaining why it is assessed, the evidence
 source, proof limitations, developer/admin meaning, and verification criteria.
 

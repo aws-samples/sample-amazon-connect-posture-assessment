@@ -112,6 +112,13 @@ with the cost configuration checks. An empty `SecurityProfileIds` list
 identifies an unassigned user. Incomplete pagination or a missing
 assignment field yields SKIPPED.
 
+`sec-iam-deep-001` inspects only a customer-managed Connect service role. When
+the role ARN's IAM path starts with `/aws-service-role/`, the control returns
+NOT APPLICABLE without calling IAM because AWS manages the role's permissions.
+This result is excluded from the pass rate and risk score. `IAMRole` findings
+use the role ARN as `resource_id`. If the check cannot obtain a role name, its
+finding identifies the Connect instance instead.
+
 `sec-storage-001` returns PASS only when every returned destination has verified encryption
 and every storage-type read completes. A failed read or a Kinesis Data Streams or Firehose destination (whose
 encryption is not inspected) returns SKIPPED; an observed unencrypted destination returns

@@ -152,6 +152,13 @@ def test_sample_html_exposes_disposition_methodology_and_canonical_ids():
     } <= ids
     assert "journey-sec-001" not in ids
     assert "journey-cost-001" not in ids
+    role_arns = {instance.instance_id: instance.service_role for instance in result.instances}
+    for finding in report_data["findings"]:
+        if finding["check_id"] == "sec-iam-deep-001":
+            assert finding["status"] == "not_applicable"
+            assert finding["score_classification"] == "not_applicable"
+            assert finding["resource_type"] == "IAMRole"
+            assert finding["resource_id"] == role_arns[finding["instance_id"]]
     assert "ACXD_CONTEXT_VALUE_MARKER_DO_NOT_RENDER" not in html
     assert "workspace-example-001" in html
     assert "application-example-001" in html
