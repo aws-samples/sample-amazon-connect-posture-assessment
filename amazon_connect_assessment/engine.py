@@ -1036,6 +1036,11 @@ class AssessmentEngine:
                 numbers = self._list_phone_numbers_for_instance(instance)
             except _AccessDeniedListingPhoneNumbers:
                 list_denied_permission = "connect:ListPhoneNumbersV2"
+                self.logger.warning(
+                    "ListPhoneNumbersV2 denied for %s (connect:ListPhoneNumbersV2); "
+                    "voice entries may be omitted while other entry points still render.",
+                    instance.display_name,
+                )
             except Exception as e:  # noqa: BLE001
                 list_error_first = list_error_first or f"{instance.display_name}: {e}"
                 self.logger.warning(
@@ -1054,6 +1059,11 @@ class AssessmentEngine:
                     flow_id_by_phone_arn = self._list_flow_associations_for_instance(instance)
                 except _AccessDeniedListingFlowAssociations:
                     list_denied_permission = "connect:ListFlowAssociations"
+                    self.logger.warning(
+                        "ListFlowAssociations denied for %s (connect:ListFlowAssociations); "
+                        "voice entries may be omitted while other entry points still render.",
+                        instance.display_name,
+                    )
                 except Exception as e:  # noqa: BLE001
                     list_error_first = list_error_first or f"{instance.display_name}: {e}"
                     self.logger.warning(
@@ -1576,6 +1586,26 @@ class AssessmentEngine:
         numbers_bound_to_non_flow: int,
     ) -> Dict[str, str]:
         """Pick a plain-English explanation for an empty Journey Map."""
+        if instances_with_entry_targets > 0 and (
+            list_denied_permission is not None or list_error_first is not None
+        ):
+            extra = (
+                f" Additionally, `{list_denied_permission}` was denied while discovering voice entries."
+                if list_denied_permission is not None
+                else f" Additionally, voice entry discovery failed: {list_error_first}"
+            )
+            return {
+                "reason": "no_renderable_flows",
+                "message": (
+                    "Entry targets were discovered, but none of their contact "
+                    "flows could be rendered into a journey map." + extra
+                ),
+                "hint": (
+                    "Verify the assessing role can read contact flow content "
+                    "(for example `connect:DescribeContactFlow`) and address "
+                    "any voice discovery errors above, then re-run."
+                ),
+            }
         if list_denied_permission is not None:
             return {
                 "reason": "list_phone_numbers_denied",
