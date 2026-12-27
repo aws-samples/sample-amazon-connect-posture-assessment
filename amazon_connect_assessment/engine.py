@@ -142,6 +142,11 @@ class AssessmentEngine:
         # Entry points discovered by journey mapping, per instance ID, reused
         # by the HTML journey map so entry discovery runs once per instance.
         self._journey_entry_points: Dict[str, List[Any]] = {}
+        # Entries entry discovery had to drop because their flow was
+        # unavailable or unparseable, per instance ID. They never reach the
+        # map, so the empty-map explanation would otherwise claim no entry
+        # point exists when one does.
+        self._journey_entry_limitations: Dict[str, List[str]] = {}
         self._assessment_id: Optional[str] = None
 
     def add_analyzer(self, analyzer: BaseAnalyzer) -> None:
@@ -1176,12 +1181,20 @@ class AssessmentEngine:
         if entries:
             return entries, None
 
+        entry_limitations: List[str] = []
+        known_limitations = getattr(self, "_journey_entry_limitations", {})
+        for instance in instances:
+            for limitation in known_limitations.get(instance.instance_id, []):
+                if limitation not in entry_limitations:
+                    entry_limitations.append(limitation)
+
         status = self._diagnose_empty_journey_map(
             list_denied_permission=list_denied_permission,
             list_error_first=list_error_first,
             instances_seen_numbers=instances_seen_numbers,
             instances_with_entry_targets=instances_with_entry_targets,
             numbers_bound_to_non_flow=numbers_bound_to_non_flow,
+            entry_limitations=entry_limitations,
         )
         return entries, status
 
@@ -1296,18 +1309,30 @@ class AssessmentEngine:
             from .parsers import ContactFlowParser
 
             parsed_flows, _ = self._parse_journey_flows(instance, ContactFlowParser())
-            entries = discover_entry_points(
+            discovery = discover_entry_points(
                 instance.instance_id,
                 instance.instance_arn,
                 self.aws_client_factory,
                 parsed_flows,
                 self.config,
-            ).entry_points
+            )
+            entries = discovery.entry_points
+            # Keep what discovery had to drop: an entry whose flow is missing
+            # or unparseable never reaches the map, and the empty-map
+            # explanation has to say so rather than claim nothing exists.
+            limitations = getattr(self, "_journey_entry_limitations", None)
+            if limitations is None:
+                limitations = self._journey_entry_limitations = {}
+            limitations[instance.instance_id] = list(discovery.limitations)
         except Exception as e:  # noqa: BLE001
             self.logger.warning(
                 "Journey map entry discovery failed for %s: %s", instance.display_name, e
             )
             entries = []
+            limitations = getattr(self, "_journey_entry_limitations", None)
+            if limitations is None:
+                limitations = self._journey_entry_limitations = {}
+            limitations[instance.instance_id] = [f"entry discovery failed: {e}"]
         cache[instance.instance_id] = entries
         return entries
 
@@ -1577,6 +1602,21 @@ class AssessmentEngine:
                 raise _AccessDeniedListingFlowAssociations() from e
             raise
 
+    @staticmethod
+    def _dropped_entry_sentence(entry_limitations: Optional[List[str]]) -> str:
+        """Name the entries discovery dropped, so the empty-map explanation
+        never claims no entry point exists when one was found and skipped."""
+        if not entry_limitations:
+            return ""
+        shown = entry_limitations[:3]
+        dropped = "; ".join(shown)
+        if len(entry_limitations) > len(shown):
+            dropped += f"; and {len(entry_limitations) - len(shown)} more"
+        return (
+            " Entry discovery also dropped entry points whose contact flow is "
+            f"unavailable or unparseable: {dropped}."
+        )
+
     def _diagnose_empty_journey_map(
         self,
         list_denied_permission: Optional[str],
@@ -1584,8 +1624,10 @@ class AssessmentEngine:
         instances_seen_numbers: int,
         instances_with_entry_targets: int,
         numbers_bound_to_non_flow: int,
+        entry_limitations: Optional[List[str]] = None,
     ) -> Dict[str, str]:
         """Pick a plain-English explanation for an empty Journey Map."""
+        dropped = self._dropped_entry_sentence(entry_limitations)
         if instances_with_entry_targets > 0 and (
             list_denied_permission is not None or list_error_first is not None
         ):
@@ -1598,7 +1640,7 @@ class AssessmentEngine:
                 "reason": "no_renderable_flows",
                 "message": (
                     "Entry targets were discovered, but none of their contact "
-                    "flows could be rendered into a journey map." + extra
+                    "flows could be rendered into a journey map." + extra + dropped
                 ),
                 "hint": (
                     "Verify the assessing role can read contact flow content "
@@ -1648,7 +1690,7 @@ class AssessmentEngine:
                         "is unreadable or unparseable will not appear. The "
                         "Journey Map needs at least one entry point "
                         "pointing at a contact flow to have something to "
-                        "walk through."
+                        "walk through." + dropped
                     ),
                     "hint": (
                         "Claim a number in the Connect console (Channels -> "
@@ -1664,7 +1706,7 @@ class AssessmentEngine:
                     f"({numbers_bound_to_non_flow} total) is pointed "
                     "somewhere other than a contact flow — a queue, "
                     "an agent, or unassigned. The Journey Map only "
-                    "renders flows, so there's nothing to draw."
+                    "renders flows, so there's nothing to draw." + dropped
                 ),
                 "hint": (
                     "In the Connect console, edit each inbound number "
@@ -1682,7 +1724,7 @@ class AssessmentEngine:
                 "Entry points on this instance target contact flows, "
                 "but every targeted flow either has no readable content "
                 "or produced an empty diagram. This is almost always a "
-                "permissions or data-shape issue."
+                "permissions or data-shape issue." + dropped
             ),
             "hint": (
                 "Confirm `connect:DescribeContactFlow` is granted for "

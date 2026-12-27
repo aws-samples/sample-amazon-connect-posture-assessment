@@ -771,6 +771,26 @@ class TestNonVoiceMapCoverage:
         assert status is not None
         assert status["reason"] == "no_renderable_flows"
 
+    def test_dropped_entry_is_named_in_the_empty_state(self):
+        # The email address exists and is associated with a flow, but the flow
+        # is not among the instance's parsed flows, so discovery drops the
+        # entry. The empty state must say an entry was dropped rather than
+        # claim no entry point was found (review on #30).
+        engine = _multichannel_engine(
+            associations={
+                "INBOUND_EMAIL": [
+                    {"ResourceId": EMAIL_ARN, "FlowId": FLOW_ARN_PREFIX + "flow-missing"}
+                ],
+            }
+        )
+        entries, status = engine._compute_journey_map([_instance()])
+
+        assert entries == []
+        assert status is not None
+        assert status["reason"] == "no_phone_numbers_claimed"
+        assert "dropped entry points" in status["message"]
+        assert "flow-missing" in status["message"]
+
 
 # ---------------------------------------------------------------------------
 # Robustness / helpers
