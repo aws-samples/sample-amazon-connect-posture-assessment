@@ -1178,15 +1178,25 @@ class AssessmentEngine:
             )
         )
 
-        if entries:
-            return entries, None
-
         entry_limitations: List[str] = []
         known_limitations = getattr(self, "_journey_entry_limitations", {})
         for instance in instances:
             for limitation in known_limitations.get(instance.instance_id, []):
                 if limitation not in entry_limitations:
                     entry_limitations.append(limitation)
+
+        if entries:
+            # The map renders, but discovery still dropped entries: say so,
+            # otherwise a denied permission or an unparseable flow silently
+            # removes entry points from a map that otherwise looks complete.
+            if entry_limitations:
+                self.logger.warning(
+                    "Journey map: %d entry point(s) were dropped because their "
+                    "contact flow is unavailable or unparseable: %s",
+                    len(entry_limitations),
+                    "; ".join(entry_limitations[:3]),
+                )
+            return entries, None
 
         status = self._diagnose_empty_journey_map(
             list_denied_permission=list_denied_permission,

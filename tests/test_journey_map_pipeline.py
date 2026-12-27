@@ -771,6 +771,34 @@ class TestNonVoiceMapCoverage:
         assert status is not None
         assert status["reason"] == "no_renderable_flows"
 
+    def test_dropped_entry_is_logged_when_other_entries_still_render(self):
+        # A map that renders is not proof nothing was dropped: the email entry
+        # here targets a flow the map cannot read. Discovery's drop must be
+        # logged, or the user sees a complete-looking map missing a channel.
+        sms_arn = "arn:aws:connect:us-east-1:111:phone-number/18885550202"
+        engine = _multichannel_engine(
+            associations={
+                "SMS_PHONE_NUMBER": [
+                    {"ResourceId": sms_arn, "FlowId": FLOW_ARN_PREFIX + "flow-sales"}
+                ],
+                "INBOUND_EMAIL": [
+                    {"ResourceId": EMAIL_ARN, "FlowId": FLOW_ARN_PREFIX + "flow-missing"}
+                ],
+            }
+        )
+        entries, status = engine._compute_journey_map([_instance()])
+
+        assert status is None
+        assert [e["flow_id"] for e in entries] == ["flow-sales"]
+        logged = [
+            arg
+            for call in engine.logger.warning.call_args_list
+            for arg in call.args
+            if isinstance(arg, str)
+        ]
+        assert any("dropped" in message for message in logged)
+        assert any("flow-missing" in message for message in logged)
+
     def test_dropped_entry_is_named_in_the_empty_state(self):
         # The email address exists and is associated with a flow, but the flow
         # is not among the instance's parsed flows, so discovery drops the
