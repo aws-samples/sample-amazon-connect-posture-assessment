@@ -157,9 +157,25 @@ playwright install chromium
 python scripts/capture_screenshots.py
 ```
 
-One render writes both `docs/images/sample-assessment-report-full.png` and the
-cropped `docs/images/sample-assessment-report.png` used by the README. The
-capture script comes from the AWS Samples Cloudscape report workflow.
+One render writes `docs/images/sample-assessment-report-full.png`, the cropped
+`docs/images/sample-assessment-report.png` used by the README, and the 1200x630
+`docs/images/social-card.png` that the GitHub Pages site uses for link previews.
+The capture script comes from the AWS Samples Cloudscape report workflow.
+
+### GitHub Pages site
+
+GitHub Pages publishes the repository root of `main` with Jekyll at
+<https://aws-samples.github.io/sample-amazon-connect-posture-assessment/>.
+`_config.yml` sets the site title, description, and social card image, enables
+`jekyll-seo-tag` and `jekyll-sitemap` (which writes `/sitemap.xml`), and excludes
+source and tooling folders so only the docs, the sample report, and the files they
+link to are published. The site has no `robots.txt`: crawlers only read it at the
+host root, `aws-samples.github.io`, which this project site does not control.
+Submit the sitemap through search engine webmaster tools instead.
+
+`tests/test_pages_config.py` checks the settings, the social card size, and that
+no published Markdown links into an excluded path. If a doc needs to reference
+an excluded file, such as a test, link to it on GitHub instead.
 
 ---
 

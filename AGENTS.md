@@ -86,6 +86,7 @@ Documentation is part of the change, not a follow-up. Every PR that changes beha
 | Parallelism, retries, timeouts, traversal bounds | `docs/performance-optimization.md`, `docs/configuration.md`, the bounds bullet in this file |
 | Error or log message text | `docs/troubleshooting.md` (quote the exact string users will see) |
 | Modules, scripts, tests, CI workflows, npm scripts | `docs/development-guide.md`, this file |
+| GitHub Pages config (`_config.yml`), published paths, social card | `docs/development-guide.md#github-pages-site`, `tests/test_pages_config.py` |
 
 **Rules:**
 

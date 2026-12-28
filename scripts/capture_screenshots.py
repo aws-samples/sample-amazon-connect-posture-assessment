@@ -8,7 +8,9 @@ Install the optional screenshot dependencies before running this script:
 
 The default invocation captures the full length of the checked-in sample report
 (about 1440x3040 at the default viewport width) plus a crop spanning the
-Executive summary through the Customer journey map for inline use in the README:
+Executive summary through the Customer journey map for inline use in the README,
+and a 1200x630 social card of the top of the report for the GitHub Pages
+``og:image`` / ``twitter:image`` tags set in ``_config.yml``:
 
     python scripts/capture_screenshots.py
 """
@@ -24,6 +26,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REPORT = REPO_ROOT / "examples" / "sample_assessment_report.html"
 DEFAULT_OUTPUT = REPO_ROOT / "docs" / "images" / "sample-assessment-report-full.png"
 DEFAULT_PREVIEW_OUTPUT = REPO_ROOT / "docs" / "images" / "sample-assessment-report.png"
+DEFAULT_SOCIAL_OUTPUT = REPO_ROOT / "docs" / "images" / "social-card.png"
+# Open Graph and X/Twitter large-image cards render at 1.91:1; 1200x630 is the size
+# both platforms recommend, so the card is never cropped or letterboxed.
+SOCIAL_CARD_SIZE = (1200, 630)
 DEFAULT_PREVIEW_FROM = "Executive summary"
 DEFAULT_PREVIEW_TO = "Customer journey map"
 # Matches the vertical gap between report sections so the crop keeps a margin.
@@ -72,6 +78,20 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--social-output",
+        type=Path,
+        default=DEFAULT_SOCIAL_OUTPUT,
+        help=(
+            f"PNG path for a {SOCIAL_CARD_SIZE[0]}x{SOCIAL_CARD_SIZE[1]} social card of the "
+            f"top of the full capture (default: {DEFAULT_SOCIAL_OUTPUT})"
+        ),
+    )
+    parser.add_argument(
+        "--no-social",
+        action="store_true",
+        help="Skip writing the social card.",
+    )
+    parser.add_argument(
         "--preview-from",
         default=DEFAULT_PREVIEW_FROM,
         help=f"Heading of the first section in the preview (default: {DEFAULT_PREVIEW_FROM!r}).",
@@ -102,7 +122,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--viewport-only",
         action="store_true",
-        help="Capture only the visible viewport instead of the complete report (no preview).",
+        help=(
+            "Capture only the visible viewport instead of the complete report "
+            "(no preview or social card)."
+        ),
     )
     parser.add_argument(
         "--wait-ms",
@@ -193,11 +216,24 @@ def _write_preview(
         image.crop((0, top, image.width, min(bottom, image.height))).save(preview_path)
 
 
+def _write_social_card(source: Path, card_path: Path, image_module: Any) -> None:
+    """Crop the top of the full capture to the card's aspect ratio, then scale it."""
+    card_path.parent.mkdir(parents=True, exist_ok=True)
+    card_width, card_height = SOCIAL_CARD_SIZE
+    with image_module.open(source) as image:
+        # Keep the full page width (header, title, and summary tiles) and take only
+        # as much height as the 1.91:1 ratio allows, so scaling never distorts.
+        crop_height = min(round(image.width * card_height / card_width), image.height)
+        crop = image.crop((0, 0, image.width, crop_height))
+        crop.resize(SOCIAL_CARD_SIZE, image_module.Resampling.LANCZOS).save(card_path)
+
+
 def capture(args: argparse.Namespace) -> list[Path]:
     """Capture the report screenshot, derive the preview crop, and optimize both."""
     image_module, sync_playwright = _load_dependencies()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     write_preview = not args.viewport_only and not args.no_preview
+    write_social = not args.viewport_only and not args.no_social
     preview_bounds = (0, 0)
 
     with sync_playwright() as playwright:
@@ -215,6 +251,9 @@ def capture(args: argparse.Namespace) -> list[Path]:
     if write_preview:
         _write_preview(args.output, args.preview_output, preview_bounds, image_module)
         outputs.append(args.preview_output)
+    if write_social:
+        _write_social_card(args.output, args.social_output, image_module)
+        outputs.append(args.social_output)
 
     if not args.no_optimize:
         for output in outputs:

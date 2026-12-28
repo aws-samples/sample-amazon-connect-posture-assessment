@@ -8,7 +8,7 @@ do not describe a current artifact or supported workflow.
 **Author:** susbhaga (drafted with agent assistance)
 **Delivered artifacts:**
 - [`cloudformation/AmazonConnectSelfAssessmentPolicy.yaml`](../../../cloudformation/AmazonConnectSelfAssessmentPolicy.yaml)
-- Drift tests in [`tests/test_iam_policy_consistency.py`](../../../tests/test_iam_policy_consistency.py)
+- Drift tests in [`tests/test_iam_policy_consistency.py`](https://github.com/aws-samples/sample-amazon-connect-posture-assessment/blob/main/tests/test_iam_policy_consistency.py)
 - README "Quick start → 3. Grant read permissions" and [User Guide → AWS access](../../user-guide.md#aws-access)
 
 ## Table of Contents
