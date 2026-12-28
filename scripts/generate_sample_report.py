@@ -16,6 +16,7 @@ runs with the same seed.
 from __future__ import annotations
 
 import argparse
+import html
 import logging
 import random
 import sys
@@ -89,6 +90,20 @@ SAMPLE_REGION = "us-east-1"
 SAMPLE_ASSESSMENT_ID = "00000000-0000-4000-8000-000000000001"
 SAMPLE_TIMESTAMP = datetime(2026, 1, 15, 14, 30, 0)
 SAMPLE_SEED = 20260115
+
+# The published sample is the page search engines and link previews index, so it gets
+# a descriptive title and meta description in place of the account-scoped title real
+# reports use. Only the sample is rewritten; ReportGenerator output is unchanged.
+SAMPLE_PAGE_TITLE = (
+    "Sample Amazon Connect Customer Posture Assessment Report | "
+    "AWS Well-Architected Best Practice Checks"
+)
+SAMPLE_PAGE_DESCRIPTION = (
+    "Interactive sample report from the open-source Amazon Connect Customer Posture "
+    "Assessment Tool: security, reliability, cost, operational excellence, and "
+    "performance findings, contact flow analysis, and a customer journey map. "
+    "Synthetic data only."
+)
 
 # Weighted so the sample shows a realistic mix: mostly passing, a meaningful tail of
 # failures to demonstrate the remediation guidance, and a few access-denied skips.
@@ -600,19 +615,41 @@ def build_sample_result(seed: int) -> AssessmentResult:
     )
 
 
+def apply_sample_page_metadata(report_html: str) -> str:
+    """Replace the report's ``<title>`` with the sample page title and description.
+
+    Only the ``<head>`` is searched: the inlined UI bundle follows it and could
+    contain a literal ``<title>`` string. Raises ``ValueError`` unless exactly one
+    title is found, so a template change cannot silently drop the metadata.
+    """
+    head, separator, body = report_html.partition("</head>")
+    if not separator:
+        raise ValueError("Sample report has no </head>; cannot set page metadata")
+    start = head.find("<title>")
+    end = head.find("</title>", start)
+    if start == -1 or end == -1 or head.find("<title>", start + 1) != -1:
+        raise ValueError("Sample report <head> must contain exactly one <title> element")
+    metadata = (
+        f"<title>{html.escape(SAMPLE_PAGE_TITLE)}</title>\n"
+        f'    <meta name="description" content="{html.escape(SAMPLE_PAGE_DESCRIPTION)}">'
+    )
+    return head[:start] + metadata + head[end + len("</title>") :] + separator + body
+
+
 def main() -> int:
     """Render the sample report to disk."""
     args = parse_args()
     result = build_sample_result(args.seed)
 
-    html = ReportGenerator().generate_html_report(
+    report_html = ReportGenerator().generate_html_report(
         assessment_result=result,
         include_raw_data=False,
         generated_at=SAMPLE_TIMESTAMP,
     )
+    report_html = apply_sample_page_metadata(report_html)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(html, encoding="utf-8")
+    args.output.write_text(report_html, encoding="utf-8")
 
     pillar_counts = {pillar: 0 for pillar in Pillar}
     for finding in result.findings:
