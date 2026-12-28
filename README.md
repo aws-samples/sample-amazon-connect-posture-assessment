@@ -1,6 +1,6 @@
 # Amazon Connect Customer Posture Assessment Tool
 
-> Assess Amazon Connect Customer across security, reliability, cost optimization, operational excellence, and performance efficiency using checks informed by AWS Well-Architected best practices.
+> Open-source CLI that audits Amazon Connect Customer contact centers across security, reliability, cost optimization, operational excellence, and performance efficiency using checks informed by AWS Well-Architected best practices, with contact flow analysis, a customer journey map, and AWS Security Hub CSPM (ASFF) export.
 
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/license-MIT--0-green.svg)](LICENSE)
