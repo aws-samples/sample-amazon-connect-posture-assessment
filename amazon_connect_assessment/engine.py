@@ -1674,6 +1674,16 @@ class AssessmentEngine:
                 ),
             }
         if list_denied_permission is not None:
+            # Non-voice entry points are processed after a voice failure, so
+            # the permission is not necessarily the whole story: an email or
+            # SMS entry whose flow cannot be read leaves the map empty too.
+            not_only = (
+                " Granting it is not the only possible fix: the entry points named "
+                "below were dropped because their flow could not be read, so the map "
+                "can stay empty for that reason as well."
+                if dropped
+                else ""
+            )
             return {
                 "reason": "list_phone_numbers_denied",
                 "message": (
@@ -1683,6 +1693,8 @@ class AssessmentEngine:
                     "numbers or their flow assignments on your "
                     f"instance because `{list_denied_permission}` "
                     "isn't permitted for the assessing IAM role."
+                    + not_only
+                    + dropped
                 ),
                 "hint": (
                     f"Grant `{list_denied_permission}` to the role, "

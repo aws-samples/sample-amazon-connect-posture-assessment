@@ -679,6 +679,23 @@ class TestEmptyStateDiagnostics:
         assert status["reason"] == "list_phone_numbers_denied"
         assert "ListFlowAssociations" in status["hint"]
 
+    def test_denied_permission_message_names_the_dropped_entry_points(self):
+        # Phone numbers are denied and the only other entry point was dropped
+        # because its flow cannot be read. The empty state may name the
+        # permission, but it must not present that as the whole cause.
+        engine = _multichannel_engine(access_denied=True)
+        # Discovery found the email entry but dropped it before it became an
+        # entry target, so nothing else explains the empty map.
+        engine._journey_entry_points = {"iid-1": []}
+        engine._journey_entry_limitations = {"iid-1": ["support@example.com (flow flow-missing)"]}
+        entries, status = engine._compute_journey_map([_instance()])
+
+        assert entries == []
+        assert status is not None
+        assert status["reason"] == "list_phone_numbers_denied"
+        assert "flow-missing" in status["message"]
+        assert "not the only possible fix" in status["message"]
+
     def test_no_numbers_claimed_on_instance(self):
         engine = _engine(list_response={"ListPhoneNumbersSummaryList": [], "NextToken": None})
         entries, status = engine._compute_journey_map([_instance()])
