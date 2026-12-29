@@ -382,6 +382,12 @@ class AssessmentResult:
     # Defaults to None so the report can distinguish "not run" (None)
     # from "ran and produced nothing" (dict with reason).
     journey_map_status: Optional[Dict[str, str]] = None
+    # ``journey_map_limitations`` names what discovery dropped even when the
+    # map renders: an entry point whose flow could not be read, a denied
+    # phone-number permission, or a failed voice discovery. Empty when
+    # nothing was dropped. Unlike ``journey_map_status`` it does not mean
+    # the section is empty, so a complete-looking map can still carry it.
+    journey_map_limitations: List[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

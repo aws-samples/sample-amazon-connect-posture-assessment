@@ -390,6 +390,7 @@ class ParallelAssessmentEngine(AssessmentEngine):
             execution_errors=self._execution_errors.copy(),
             journey_map_entries=journey_map_entries,
             journey_map_status=journey_map_status,
+            journey_map_limitations=list(getattr(self, "_journey_map_limitations", []) or []),
         )
 
     def _create_final_result(
@@ -431,6 +432,7 @@ class ParallelAssessmentEngine(AssessmentEngine):
             execution_errors=self._execution_errors.copy(),
             journey_map_entries=journey_map_entries,
             journey_map_status=journey_map_status,
+            journey_map_limitations=list(getattr(self, "_journey_map_limitations", []) or []),
         )
 
     def _extract_account_from_instances(self, instances: List[ConnectInstance]) -> str:

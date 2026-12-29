@@ -266,6 +266,9 @@ class ReportGenerator:
                     self._journey_map_entries_json(assessment_result)
                 ),
                 "journey_map_status": getattr(assessment_result, "journey_map_status", None),
+                "journey_map_limitations": list(
+                    getattr(assessment_result, "journey_map_limitations", []) or []
+                ),
                 "summary": {
                     "total_checks": assessment_result.summary.total_checks,
                     "passed_checks": assessment_result.summary.passed_checks,
@@ -775,6 +778,9 @@ class ReportGenerator:
                     for entry in self._journey_map_entries(assessment_result)
                 ],
                 "status": getattr(assessment_result, "journey_map_status", None),
+                "limitations": list(
+                    getattr(assessment_result, "journey_map_limitations", []) or []
+                ),
             },
             "execution_errors": list(assessment_result.execution_errors or []),
             "raw_data": (

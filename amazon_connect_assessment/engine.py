@@ -147,6 +147,7 @@ class AssessmentEngine:
         # map, so the empty-map explanation would otherwise claim no entry
         # point exists when one does.
         self._journey_entry_limitations: Dict[str, List[str]] = {}
+        self._journey_map_limitations: List[str] = []
         self._assessment_id: Optional[str] = None
 
     def add_analyzer(self, analyzer: BaseAnalyzer) -> None:
@@ -447,6 +448,7 @@ class AssessmentEngine:
                 execution_errors=self._execution_errors.copy(),
                 journey_map_entries=journey_map_entries,
                 journey_map_status=journey_map_status,
+                journey_map_limitations=list(getattr(self, "_journey_map_limitations", []) or []),
             )
 
             execution_time = time.time() - self._start_time
@@ -1184,6 +1186,19 @@ class AssessmentEngine:
             for limitation in known_limitations.get(instance.instance_id, []):
                 if limitation not in entry_limitations:
                     entry_limitations.append(limitation)
+
+        # What discovery dropped, whether or not the map renders. A map that
+        # looks complete can be missing every voice entry when the role
+        # cannot list phone numbers, so this travels with the result.
+        limitations = list(entry_limitations)
+        if list_denied_permission is not None:
+            limitations.append(
+                f"`{list_denied_permission}` was denied, so voice entry points may be "
+                "missing from this map."
+            )
+        elif list_error_first is not None:
+            limitations.append(f"Voice entry discovery failed: {list_error_first}")
+        self._journey_map_limitations = limitations
 
         if entries:
             # The map renders, but discovery still dropped entries: say so,

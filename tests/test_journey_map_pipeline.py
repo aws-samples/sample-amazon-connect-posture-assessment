@@ -771,6 +771,27 @@ class TestNonVoiceMapCoverage:
         assert status is not None
         assert status["reason"] == "no_renderable_flows"
 
+    def test_rendered_map_names_a_denied_voice_permission(self):
+        # The map renders from SMS and email, but the role cannot list phone
+        # numbers, so every voice entry is missing. Nothing in the map says so.
+        sms_arn = "arn:aws:connect:us-east-1:111:phone-number/18885550202"
+        engine = _multichannel_engine(
+            access_denied=True,
+            associations={
+                "SMS_PHONE_NUMBER": [
+                    {"ResourceId": sms_arn, "FlowId": FLOW_ARN_PREFIX + "flow-sales"}
+                ],
+            },
+        )
+        entries, status = engine._compute_journey_map([_instance()])
+
+        assert status is None
+        assert [e["flow_id"] for e in entries] == ["flow-sales"]
+        assert any(
+            "connect:ListPhoneNumbersV2" in limitation
+            for limitation in engine._journey_map_limitations
+        )
+
     def test_dropped_entry_is_logged_when_other_entries_still_render(self):
         # A map that renders is not proof nothing was dropped: the email entry
         # here targets a flow the map cannot read. Discovery's drop must be
@@ -798,6 +819,9 @@ class TestNonVoiceMapCoverage:
         ]
         assert any("dropped" in message for message in logged)
         assert any("flow-missing" in message for message in logged)
+        # The log is not enough: the result carries what was dropped, so a
+        # complete-looking map still says which entry points are missing.
+        assert any("flow-missing" in limitation for limitation in engine._journey_map_limitations)
 
     def test_dropped_entry_is_named_in_the_empty_state(self):
         # The email address exists and is associated with a flow, but the flow
