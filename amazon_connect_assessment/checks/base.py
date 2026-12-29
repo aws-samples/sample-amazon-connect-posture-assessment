@@ -249,6 +249,22 @@ class BaseCheck(ABC):
             context=context,
         )
 
+    def skipped_for_incomplete_user_inventory(self, context: CheckContext) -> Finding | None:
+        """Return a skipped finding when user discovery could not read every page."""
+        inventory = context.instance.user_inventory
+        if inventory is None or inventory.error is None:
+            return None
+        if inventory.error == "access_denied":
+            return self.skipped_for_access_denied(context, "connect:SearchUsers")
+        return self.create_finding(
+            status=CheckStatus.SKIPPED,
+            resource_id=context.instance.instance_id,
+            resource_type="ConnectInstance",
+            description="Skipped: connect:SearchUsers did not return a complete user inventory.",
+            evidence={"evidence_complete": False, "operation": "connect:SearchUsers"},
+            context=context,
+        )
+
     def not_applicable(
         self,
         context: "CheckContext",

@@ -122,6 +122,21 @@ aws sso login --profile my-sso-profile
 
 ## Assessment issues
 
+### `Skipped: connect:SearchUsers did not return a complete user inventory.`
+
+The user security profile and cost configuration checks need every page of
+user assignments. Confirm
+that `aws connect search-users --instance-id <id> --region <region>` completes
+with the assessment's credentials, then rerun. If the report says
+`Skipped: insufficient permissions. This check requires 'connect:SearchUsers'. Grant it and re-run to evaluate.`,
+grant that action through the assessment's read-only policy before retrying.
+
+### `Skipped: connect:SearchUsers did not return security profile assignments for every user.`
+
+`security-data-001` received at least one user without the
+`SecurityProfileIds` field. Check the affected user's assignments in Connect
+User management and rerun when `SearchUsers` returns the field for every user.
+
 ### The CLI warns about the `resilience` pillar
 
 `Pillar 'resilience' in --pillars is deprecated; use 'reliability' (AWS Well-Architected Reliability pillar).`

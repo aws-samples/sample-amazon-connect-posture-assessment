@@ -1,10 +1,13 @@
 """Regression coverage for the deterministic canonical sample report."""
 
+import html
 import importlib.util
 import json
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
+
+import pytest
 
 from amazon_connect_assessment import __version__
 from amazon_connect_assessment.checks.control_registry import get_atomic_control_registry
@@ -152,6 +155,13 @@ def test_sample_html_exposes_disposition_methodology_and_canonical_ids():
     } <= ids
     assert "journey-sec-001" not in ids
     assert "journey-cost-001" not in ids
+    role_arns = {instance.instance_id: instance.service_role for instance in result.instances}
+    for finding in report_data["findings"]:
+        if finding["check_id"] == "sec-iam-deep-001":
+            assert finding["status"] == "not_applicable"
+            assert finding["score_classification"] == "not_applicable"
+            assert finding["resource_type"] == "IAMRole"
+            assert finding["resource_id"] == role_arns[finding["instance_id"]]
     assert "ACXD_CONTEXT_VALUE_MARKER_DO_NOT_RENDER" not in html
     assert "workspace-example-001" in html
     assert "application-example-001" in html
@@ -176,3 +186,64 @@ def test_checked_in_sample_matches_canonical_script_output(tmp_path, monkeypatch
 
     # Assert
     assert generated_sample.read_bytes() == CHECKED_IN_SAMPLE.read_bytes()
+
+
+def test_checked_in_sample_has_search_friendly_page_metadata():
+    # Arrange
+    head = CHECKED_IN_SAMPLE.read_text(encoding="utf-8").partition("</head>")[0]
+
+    # Act
+    title = head[head.index("<title>") + len("<title>") : head.index("</title>")]
+
+    # Assert
+    assert html.unescape(title) == SAMPLE_REPORT.SAMPLE_PAGE_TITLE
+    assert SAMPLE_REPORT.SAMPLE_ACCOUNT_ID not in title
+    assert head.count('<meta name="description"') == 1
+    assert (
+        f'<meta name="description" content="{html.escape(SAMPLE_REPORT.SAMPLE_PAGE_DESCRIPTION)}">'
+        in head
+    )
+
+
+def test_real_reports_keep_account_scoped_title_without_sample_metadata():
+    # Arrange
+    result = SAMPLE_REPORT.build_sample_result(SAMPLE_REPORT.SAMPLE_SEED)
+
+    # Act
+    report_html = ReportGenerator().generate_html_report(result, include_raw_data=False)
+
+    # Assert
+    head = report_html.partition("</head>")[0]
+    assert (
+        f"<title>Amazon Connect Customer Posture Assessment Report - {result.account_id}</title>"
+        in head
+    )
+    assert '<meta name="description"' not in head
+
+
+def test_apply_sample_page_metadata_escapes_and_targets_only_the_head():
+    # Arrange
+    report_html = (
+        "<html><head><title>Old</title></head>"
+        "<body><script>const t = '<title>keep</title>';</script></body></html>"
+    )
+
+    # Act
+    updated = SAMPLE_REPORT.apply_sample_page_metadata(report_html)
+
+    # Assert
+    assert "<title>Old</title>" not in updated
+    assert "'<title>keep</title>'" in updated
+    assert updated.count('<meta name="description"') == 1
+
+
+def test_apply_sample_page_metadata_rejects_missing_or_duplicate_title():
+    # Arrange
+    no_title = "<html><head></head><body></body></html>"
+    two_titles = "<html><head><title>a</title><title>b</title></head><body></body></html>"
+    no_head = "<html><body></body></html>"
+
+    # Act / Assert
+    for bad in (no_title, two_titles, no_head):
+        with pytest.raises(ValueError):
+            SAMPLE_REPORT.apply_sample_page_metadata(bad)

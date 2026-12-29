@@ -6,9 +6,9 @@ before installing anything, and the source for the README screenshot. It is buil
 here from the *live* check registry rather than captured from a real run, so it
 cannot go stale as checks are added, and so it never contains real customer data.
 
-Findings are assigned deterministically from a seeded RNG, which keeps the output
-byte-stable across runs — regenerating after a styling change produces a diff that
-only reflects the styling change.
+Most control outcomes are assigned with a seeded RNG. The journey mapper and
+service-role check run against synthetic data. The output is byte-stable across
+runs with the same seed.
 
     python scripts/generate_sample_report.py
 """
@@ -16,6 +16,8 @@ only reflects the styling change.
 from __future__ import annotations
 
 import argparse
+import html
+import logging
 import random
 import sys
 from collections import Counter
@@ -43,7 +45,7 @@ from sample_contact_flows import (  # noqa: E402
 )
 
 from amazon_connect_assessment import __version__  # noqa: E402
-from amazon_connect_assessment.checks.base import BaseCheck  # noqa: E402
+from amazon_connect_assessment.checks.base import BaseCheck, CheckContext  # noqa: E402
 from amazon_connect_assessment.checks.control_registry import (  # noqa: E402
     AtomicControl,
     ExecutionSource,
@@ -88,6 +90,20 @@ SAMPLE_REGION = "us-east-1"
 SAMPLE_ASSESSMENT_ID = "00000000-0000-4000-8000-000000000001"
 SAMPLE_TIMESTAMP = datetime(2026, 1, 15, 14, 30, 0)
 SAMPLE_SEED = 20260115
+
+# The published sample is the page search engines and link previews index, so it gets
+# a descriptive title and meta description in place of the account-scoped title real
+# reports use. Only the sample is rewritten; ReportGenerator output is unchanged.
+SAMPLE_PAGE_TITLE = (
+    "Sample Amazon Connect Customer Posture Assessment Report | "
+    "AWS Well-Architected Best Practice Checks"
+)
+SAMPLE_PAGE_DESCRIPTION = (
+    "Interactive sample report from the open-source Amazon Connect Customer Posture "
+    "Assessment Tool: security, reliability, cost, operational excellence, and "
+    "performance findings, contact flow analysis, and a customer journey map. "
+    "Synthetic data only."
+)
 
 # Weighted so the sample shows a realistic mix: mostly passing, a meaningful tail of
 # failures to demonstrate the remediation guidance, and a few access-denied skips.
@@ -197,7 +213,8 @@ def _build_instances() -> list[ConnectInstance]:
             outbound_calls_enabled=True,
             instance_alias="example-contact-center",
             service_role=(
-                f"arn:aws:iam::{SAMPLE_ACCOUNT_ID}:role/aws-service-role/connect.amazonaws.com"
+                f"arn:aws:iam::{SAMPLE_ACCOUNT_ID}:role/aws-service-role/connect.amazonaws.com/"
+                "AWSServiceRoleForAmazonConnect_11111111"
             ),
             status="ACTIVE",
             contact_flows=primary_flows,
@@ -212,6 +229,10 @@ def _build_instances() -> list[ConnectInstance]:
             inbound_calls_enabled=True,
             outbound_calls_enabled=False,
             instance_alias="example-overflow",
+            service_role=(
+                f"arn:aws:iam::{SAMPLE_ACCOUNT_ID}:role/aws-service-role/connect.amazonaws.com/"
+                "AWSServiceRoleForAmazonConnect_22222222"
+            ),
             status="ACTIVE",
             contact_flows=[
                 _flow(
@@ -498,25 +519,36 @@ def build_sample_result(seed: int) -> AssessmentResult:
                 finding = journey_by_instance_and_id[(instance.instance_id, control.control_id)]
             else:
                 check = base_checks[control.control_id]
+                # Keep the seeded outcomes for the other controls stable.
                 status = _status_for(rng, len(findings))
-                finding = Finding(
-                    check_id=control.control_id,
-                    check_name=control.name,
-                    pillar=control.pillar,
-                    severity=control.default_severity,
-                    status=status,
-                    resource_id=instance.instance_id,
-                    resource_type="ConnectInstance",
-                    description=_describe(control, check, status),
-                    remediation=(
-                        check.remediation_template
-                        or "See the check catalog for remediation or review guidance."
-                    ),
-                    evidence=_sample_evidence(control, instance),
-                    disposition=control.disposition,
-                    methodology=control.methodology,
-                    instance_id=instance.instance_id,
-                )
+                if control.control_id == "sec-iam-deep-001":
+                    finding = check.safe_execute(
+                        CheckContext(
+                            instance=instance,
+                            aws_client_factory=_SampleConnect(instance),
+                            config={},
+                            logger=logging.getLogger(__name__),
+                        )
+                    )
+                else:
+                    finding = Finding(
+                        check_id=control.control_id,
+                        check_name=control.name,
+                        pillar=control.pillar,
+                        severity=control.default_severity,
+                        status=status,
+                        resource_id=instance.instance_id,
+                        resource_type="ConnectInstance",
+                        description=_describe(control, check, status),
+                        remediation=(
+                            check.remediation_template
+                            or "See the check catalog for remediation or review guidance."
+                        ),
+                        evidence=_sample_evidence(control, instance),
+                        disposition=control.disposition,
+                        methodology=control.methodology,
+                        instance_id=instance.instance_id,
+                    )
             finding.timestamp = SAMPLE_TIMESTAMP + timedelta(seconds=len(findings))
             findings.append(finding)
 
@@ -583,19 +615,41 @@ def build_sample_result(seed: int) -> AssessmentResult:
     )
 
 
+def apply_sample_page_metadata(report_html: str) -> str:
+    """Replace the report's ``<title>`` with the sample page title and description.
+
+    Only the ``<head>`` is searched: the inlined UI bundle follows it and could
+    contain a literal ``<title>`` string. Raises ``ValueError`` unless exactly one
+    title is found, so a template change cannot silently drop the metadata.
+    """
+    head, separator, body = report_html.partition("</head>")
+    if not separator:
+        raise ValueError("Sample report has no </head>; cannot set page metadata")
+    start = head.find("<title>")
+    end = head.find("</title>", start)
+    if start == -1 or end == -1 or head.find("<title>", start + 1) != -1:
+        raise ValueError("Sample report <head> must contain exactly one <title> element")
+    metadata = (
+        f"<title>{html.escape(SAMPLE_PAGE_TITLE)}</title>\n"
+        f'    <meta name="description" content="{html.escape(SAMPLE_PAGE_DESCRIPTION)}">'
+    )
+    return head[:start] + metadata + head[end + len("</title>") :] + separator + body
+
+
 def main() -> int:
     """Render the sample report to disk."""
     args = parse_args()
     result = build_sample_result(args.seed)
 
-    html = ReportGenerator().generate_html_report(
+    report_html = ReportGenerator().generate_html_report(
         assessment_result=result,
         include_raw_data=False,
         generated_at=SAMPLE_TIMESTAMP,
     )
+    report_html = apply_sample_page_metadata(report_html)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(html, encoding="utf-8")
+    args.output.write_text(report_html, encoding="utf-8")
 
     pillar_counts = {pillar: 0 for pillar in Pillar}
     for finding in result.findings:

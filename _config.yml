@@ -1,0 +1,49 @@
+# GitHub Pages (Jekyll) configuration for
+# https://aws-samples.github.io/sample-amazon-connect-posture-assessment/
+#
+# Pages builds this site from the root of `main`. Without this file the site falls
+# back to GitHub's defaults: the repository slug as og:site_name, a small
+# summary card with no image, no sitemap, and every tracked file published.
+# tests/test_pages_config.py guards the settings below.
+
+title: Amazon Connect Customer Posture Assessment Tool
+description: >-
+  Assess Amazon Connect Customer security, resilience, cost, operations, and
+  performance against AWS Well-Architected best practices.
+url: https://aws-samples.github.io
+baseurl: /sample-amazon-connect-posture-assessment
+# Pinned to the theme Pages already applies when none is set, so adding this file
+# does not change how the docs look.
+theme: jekyll-theme-primer
+
+# jekyll-seo-tag reads `image` relative to url + baseurl. Regenerate the card with
+# scripts/capture_screenshots.py; it must stay 1200x630 (1.91:1).
+image: /docs/images/social-card.png
+twitter:
+  card: summary_large_image
+
+plugins:
+  - jekyll-seo-tag
+  - jekyll-sitemap
+
+# Publish only the end-user docs, the sample report, and files those docs link to
+# (for example cloudformation/AmazonConnectSelfAssessmentPolicy.yaml). Setting
+# `exclude` replaces Jekyll's built-in list, so its defaults are repeated at the end.
+# robots.txt is deliberately absent: crawlers only read it at the host root
+# (aws-samples.github.io/robots.txt), which this project site does not control.
+exclude:
+  - amazon_connect_assessment/
+  - config/
+  - frontend/
+  - reports/
+  - scripts/
+  - tests/
+  - AGENTS.md
+  - CLAUDE.md
+  - pyproject.toml
+  - pytest.ini
+  - requirements.txt
+  - Gemfile
+  - Gemfile.lock
+  - node_modules/
+  - vendor/
