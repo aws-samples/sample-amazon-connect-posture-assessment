@@ -308,6 +308,13 @@ python -m amazon_connect_assessment.cli \
 
 ## Report issues
 
+### `ASFF export requires a valid AWS Region. Set --region and rerun.`
+
+ASFF needs the assessed Region to construct the Security Hub CSPM product ARN
+for failed controls. Set `--region` to the Region of the assessed Connect
+instance and rerun. When calling the exporter directly, supply that Region in
+the assessment result.
+
 ### HTML report doesn't open / shows blank
 
 The report is a self-contained HTML file — open it directly in a browser:

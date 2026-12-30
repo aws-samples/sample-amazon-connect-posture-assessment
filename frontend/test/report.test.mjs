@@ -22,10 +22,24 @@ import {
   safeHref,
   scopeReportData,
 } from '../src/data.js';
-import { downloadSvgAsPng, findingsCsv, pngOutputSize, safeFilenamePart } from '../src/download.js';
+import { downloadSvgAsPng, findingsCsv, pngOutputSize, reportJson, safeFilenamePart } from '../src/download.js';
 
 const FIXTURE_TEXT = readFileSync(new URL('./fixtures/report-data.json', import.meta.url), 'utf8');
 const fixture = () => JSON.parse(FIXTURE_TEXT);
+
+function twoInstanceReport() {
+  const data = fixture();
+  const second = { ...data.instances[0], id: 'i-0002', alias: 'backup', display_name: "'backup' (i-0002)" };
+  data.instances.push(second);
+  const base = { ...data.findings[1], resource_id: 'i-0002' };
+  data.findings.push(
+    { ...base, key: '2', instance_id: 'i-0002', instance: 'backup', status: 'pass', score_classification: 'scored_pass', severity: 'low' },
+    { ...base, key: '3', instance_id: 'i-0002', instance: 'backup', status: 'fail', disposition: 'manual_review', score_classification: 'non_scoring', severity: 'medium' },
+    { ...base, key: '4', instance_id: 'i-0002', instance: 'backup', status: 'error', disposition: 'control', score_classification: 'unevaluated_control', severity: 'high' },
+  );
+  data.journey.entries.push({ ...data.journey.entries[0], instance_id: 'i-0002', instance_display_name: 'backup', phone_number: '+18005550200' });
+  return data;
+}
 
 // Minimal stand-in for the page: loadReportData only needs getElementById().textContent.
 function withIsland(textContent) {
@@ -35,6 +49,31 @@ function withIsland(textContent) {
 }
 afterEach(() => {
   delete globalThis.document;
+});
+
+describe('reportJson', () => {
+  it('exports selected-instance records and counts, and keeps assessment-wide data in the full export', () => {
+    const data = twoInstanceReport();
+    data.raw_data = '{"private_instance":"i-0001"}';
+    data.execution_errors = ['An error in i-0001'];
+    data.posture_roadmap = { security: { instance_id: 'i-0001' } };
+    const all = JSON.parse(reportJson(data));
+    const selected = JSON.parse(reportJson(scopeReportData(data, 'i-0002')));
+    assert.deepEqual(all.summary, data.summary);
+    assert.deepEqual(all.instances, data.instances);
+    for (const key of ['raw_data', 'execution_errors', 'posture_roadmap']) {
+      assert.deepEqual(all[key], data[key]);
+      assert.equal(key in selected, false);
+    }
+    assert.deepEqual(selected.instances.map((instance) => instance.id), ['i-0002']);
+    assert.ok(selected.findings.length > 0);
+    assert.ok(selected.findings.every((finding) => finding.instance_id === 'i-0002'));
+    assert.ok(selected.journey.entries.every((entry) => entry.instance_id === 'i-0002'));
+    assert.equal(selected.summary.total_checks, selected.findings.length);
+    assert.equal(selected.summary.passed_checks, selected.findings.filter((f) => f.status === 'pass').length);
+    assert.equal(selected.summary.scored_control_denominator, selected.stats.scored_control_denominator);
+    assert.doesNotMatch(findingsCsv(selected.findings), /i-0001/);
+  });
 });
 
 describe('findingsCsv', () => {
@@ -362,20 +401,6 @@ describe('markdown rendering', () => {
 });
 
 describe('report instance scope', () => {
-  function twoInstanceReport() {
-    const data = fixture();
-    const second = { ...data.instances[0], id: 'i-0002', alias: 'backup', display_name: "'backup' (i-0002)" };
-    data.instances.push(second);
-    const base = data.findings[1];
-    data.findings.push(
-      { ...base, key: '2', instance_id: 'i-0002', instance: 'backup', status: 'pass', score_classification: 'scored_pass', severity: 'low' },
-      { ...base, key: '3', instance_id: 'i-0002', instance: 'backup', status: 'fail', disposition: 'manual_review', score_classification: 'non_scoring', severity: 'medium' },
-      { ...base, key: '4', instance_id: 'i-0002', instance: 'backup', status: 'error', disposition: 'control', score_classification: 'unevaluated_control', severity: 'high' },
-    );
-    data.journey.entries.push({ ...data.journey.entries[0], instance_id: 'i-0002', instance_display_name: 'backup', phone_number: '+18005550200' });
-    return data;
-  }
-
   it('derives findings, journeys, aggregates, charts, insights and recommendations without mutation', () => {
     const data = twoInstanceReport();
     const before = structuredClone(data);

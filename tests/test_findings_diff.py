@@ -1,6 +1,12 @@
 """Regression tests for assessment finding diff behavior."""
 
-from amazon_connect_assessment.report.findings_diff import compute_diff, print_diff
+import pytest
+
+from amazon_connect_assessment.report.findings_diff import (
+    compute_diff,
+    load_findings_from_json,
+    print_diff,
+)
 
 
 def _finding(
@@ -12,11 +18,12 @@ def _finding(
     disposition: str | None = None,
     remediation: str | None = None,
     verification: str | None = None,
+    status: str = "FAIL",
 ) -> dict:
     finding = {
         "check_id": check_id,
         "resource_id": resource_id,
-        "status": "FAIL",
+        "status": status,
         "evidence": suffix,
     }
     if instance_id is not None:
@@ -51,7 +58,7 @@ def test_duplicate_findings_are_counted_and_preserved():
     assert diff.new[0]["check_id"] == "check-b"
 
 
-def test_duplicate_count_decrease_marks_excess_records_resolved():
+def test_duplicate_count_decrease_without_matching_pass_leaves_excess_unverified():
     baseline = [
         _finding("check-a", "resource-1", "baseline-1"),
         _finding("check-a", "resource-1", "baseline-2"),
@@ -63,8 +70,8 @@ def test_duplicate_count_decrease_marks_excess_records_resolved():
     assert diff.baseline_total == 2
     assert diff.current_total == 1
     assert len(diff.persistent) == 1
-    assert len(diff.resolved) == 1
-    assert diff.resolved[0]["evidence"] == "baseline-2"
+    assert diff.resolved == []
+    assert diff.unverified == [baseline[1]]
 
 
 def test_findings_diff_legacy_aliases_match_canonical_control_ids():
@@ -96,7 +103,8 @@ def test_findings_diff_instance_identity_separates_same_control_across_instances
     diff = compute_diff(baseline, current)
 
     # Assert
-    assert len(diff.resolved) == 1
+    assert diff.resolved == []
+    assert diff.unverified == baseline
     assert len(diff.new) == 1
     assert diff.persistent == []
 
@@ -123,7 +131,8 @@ def test_findings_diff_dispositions_ignore_information_and_separate_review_candi
     assert diff.current_total == 1
     assert diff.baseline_manual_review_total == 1
     assert diff.current_manual_review_total == 1
-    assert len(diff.manual_review_resolved) == 1
+    assert diff.manual_review_resolved == []
+    assert diff.manual_review_unverified == [baseline[1]]
     assert len(diff.manual_review_new) == 1
     assert all("info" not in finding["check_id"] for finding in diff.resolved + diff.new)
 
@@ -169,10 +178,59 @@ def test_baseline_without_disposition_defaults_to_control():
     assert (len(diff.resolved), len(diff.new), len(diff.persistent)) == (0, 0, 1)
 
 
+@pytest.mark.parametrize("status", ["PASS", "NOT_APPLICABLE", "SKIPPED", "ERROR"])
+@pytest.mark.parametrize("disposition", ["control", "manual_review"])
+def test_baseline_failure_uses_current_outcome_to_verify_closure(status, disposition, capsys):
+    baseline = _finding(
+        "check-a", "old-resource", "before", instance_id="instance-1", disposition=disposition
+    )
+    current = _finding(
+        "check-a",
+        "new-resource",
+        "after",
+        instance_id="instance-1",
+        disposition=disposition,
+        status=status,
+    )
+
+    diff = compute_diff([baseline], [current])
+
+    if disposition == "control":
+        resolved, no_longer_applicable, unverified = (
+            diff.resolved,
+            diff.no_longer_applicable,
+            diff.unverified,
+        )
+    else:
+        resolved, no_longer_applicable, unverified = (
+            diff.manual_review_resolved,
+            diff.manual_review_no_longer_applicable,
+            diff.manual_review_unverified,
+        )
+    assert resolved == ([baseline] if status == "PASS" else [])
+    assert no_longer_applicable == ([current] if status == "NOT_APPLICABLE" else [])
+    assert unverified == ([baseline] if status in {"ERROR", "SKIPPED"} else [])
+
+    print_diff(diff)
+    assert "No changes between runs." not in capsys.readouterr().out
+
+
+def test_duplicate_baseline_failures_need_individual_evaluation_to_close():
+    baseline = [_finding("check-a", "resource-1", suffix) for suffix in ("one", "two", "three")]
+    current = [
+        _finding("check-a", "resource-1", "persist"),
+        _finding("check-a", "resource-1", "resolved", status="PASS"),
+    ]
+
+    diff = compute_diff(baseline, current)
+
+    assert diff.persistent == [current[0]]
+    assert diff.resolved == [baseline[1]]
+    assert diff.unverified == [baseline[2]]
+
+
 def test_load_findings_skips_non_dict_entries(tmp_path, caplog):
     import json
-
-    from amazon_connect_assessment.report.findings_diff import load_findings_from_json
 
     path = tmp_path / "report.json"
     good = _finding("ops-logging-001", "res-1", "x")
@@ -188,12 +246,16 @@ def test_load_findings_skips_non_dict_entries(tmp_path, caplog):
 def test_load_findings_rejects_non_list_container(tmp_path):
     import json
 
-    import pytest
-
-    from amazon_connect_assessment.report.findings_diff import load_findings_from_json
-
     path = tmp_path / "report.json"
     path.write_text(json.dumps({"findings": {"a": 1}}))
 
     with pytest.raises(ValueError):
+        load_findings_from_json(str(path))
+
+
+def test_load_findings_rejects_asff_as_diff_baseline(tmp_path):
+    path = tmp_path / "asff.json"
+    path.write_text('{"Findings": []}')
+
+    with pytest.raises(ValueError, match="expected an assessment JSON report"):
         load_findings_from_json(str(path))

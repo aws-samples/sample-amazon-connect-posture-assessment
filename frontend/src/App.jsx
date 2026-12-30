@@ -23,7 +23,7 @@ import JourneyMap from './JourneyMap';
 import PrintFindings from './PrintFindings';
 import { AssessmentDetails, ExecutiveSummary, Insights, Recommendations } from './Overview';
 import { defaultFilterQuery, makeFilterRequest, scopeReportData } from './data';
-import { downloadText, findingsCsv } from './download';
+import { downloadText, findingsCsv, reportJson } from './download';
 
 const THEME_KEY = 'darkMode';
 
@@ -98,10 +98,10 @@ export default function App({ data }) {
     requestFindings(defaultFilterQuery(nextData));
   };
   const exportReport = (id) => {
-    if (id === 'csv') downloadText('assessment_findings.csv', findingsCsv(data.findings), 'text/csv;charset=utf-8');
+    if (id === 'csv') downloadText('assessment_findings.csv', findingsCsv(scopedData.findings), 'text/csv;charset=utf-8');
     if (id === 'json') {
-      const { service_icon: _icon, ...exportable } = data;
-      downloadText('assessment_findings.json', JSON.stringify(exportable, null, 2), 'application/json');
+      const exportData = scopedData.scope_instance_id ? scopedData : data;
+      downloadText('assessment_findings.json', reportJson(exportData), 'application/json');
     }
     if (id === 'pdf') window.print();
   };
@@ -176,8 +176,8 @@ export default function App({ data }) {
                     <ButtonDropdown
                       variant="primary"
                       items={[
-                        { id: 'json', text: 'Full report data (JSON)' },
-                        { id: 'csv', text: 'All findings, all instances (CSV)' },
+                        { id: 'json', text: 'Report data for selected scope (JSON)' },
+                        { id: 'csv', text: 'Findings for selected scope (CSV)' },
                         { id: 'pdf', text: 'Print scoped report / save as PDF' },
                       ]}
                       onItemClick={({ detail }) => exportReport(detail.id)}

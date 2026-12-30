@@ -65,6 +65,10 @@ global_settings:
 
 ### AWS Configuration
 
+Choose a Region in the commercial AWS partition (`aws`) where Amazon Connect
+Customer is available. AWS GovCloud (US) (`aws-us-gov`) and AWS China (`aws-cn`)
+are outside the supported release scope. See [AWS partition support](user-guide.md#aws-partition-support).
+
 Configure AWS credentials and region settings:
 
 ```yaml

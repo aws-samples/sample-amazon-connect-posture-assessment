@@ -500,7 +500,7 @@ Repository .venv
                     ├── all-instance or one-instance report scope
                     ├── exact metric/chart → findings-table filter requests
                     ├── table/card evidence selected from container width
-                    ├── full unscoped report JSON and all-instance findings CSV
+                    ├── report JSON and findings CSV for the selected instance scope
                     └── print/save-as-PDF for every finding in the current instance scope
 ```
 

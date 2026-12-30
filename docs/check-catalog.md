@@ -197,7 +197,8 @@ the sign-in itself. All four are read-only Manual Review records.
   Organizations management account are not visible from a member account, and
   the evidence is read once per account per run. Both services are
   partition-global; in AWS GovCloud (US), where neither exists, the control is
-  SKIPPED.
+  SKIPPED. See [AWS partition support](user-guide.md#aws-partition-support) for
+  the assessment's release scope.
 
 `sec-federation-001` returns PASS for SAML federation, where MFA is centrally
 enforceable and auditable at the IdP. `EXISTING_DIRECTORY` and `CONNECT_MANAGED`

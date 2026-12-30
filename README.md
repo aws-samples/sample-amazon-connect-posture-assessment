@@ -18,6 +18,11 @@ No agents or assessment infrastructure are deployed, and assessed resources are
 not modified. See [Security and privacy](#security-and-privacy) for the one
 opt-in write path.
 
+> **AWS partition support.** This release targets commercial AWS (`aws`).
+> AWS GovCloud (US) (`aws-us-gov`) and AWS China (`aws-cn`) are outside the
+> supported release scope.
+> See [AWS partition support](docs/user-guide.md#aws-partition-support).
+
 ```bash
 pipx install git+https://github.com/aws-samples/sample-amazon-connect-posture-assessment
 amazon-connect-assessment --region us-east-1 --output-dir ./reports
@@ -51,7 +56,7 @@ amazon-connect-assessment --region us-east-1 --output-dir ./reports
 | **Generative AI coverage** | 9 checks spanning Agentic CX Designer, Connect AI agents (formerly Amazon Q in Connect), and Bedrock. Three Connect-side Agentic CX records inventory the handoff, review escalation intent, and validate error routing without calling Agentic CX APIs or inspecting application internals. See [Generative AI coverage](docs/check-catalog.md#generative-ai-coverage). |
 | **Quota headroom** | Concurrent-call and configuration-object utilization against your real Service Quotas ceilings, with a 90-day growth trend projecting how long the current rate leaves before you hit one. |
 | **Four output formats** | HTML, JSON, CSV, and ASFF for direct ingestion into AWS Security Hub CSPM. |
-| **Run-over-run comparison** | `--diff` against a previous JSON report shows what was resolved and what is new, so you can track remediation progress. |
+| **Run-over-run comparison** | `--diff` against a previous JSON report shows new failures, verified resolutions, and baseline failures the current run could not verify. |
 | **Safe by default** | Read-oriented access to assessed resources. The only write path is the opt-in `--s3-output` report upload. |
 
 ---

@@ -8,10 +8,15 @@ into AWS Security Hub CSPM via BatchImportFindings.
 import json
 import os
 from datetime import datetime, timezone
+from functools import cache
+from hashlib import sha256
 from typing import Any, Dict, Optional
 
+from botocore.exceptions import UnknownRegionError
+from botocore.session import get_session
+
 from ..models import AssessmentResult, CheckStatus, Finding, Pillar, Severity, to_utc
-from ..report_generator import validate_report_filename
+from ..report_generator import ReportGenerator, _private_opener
 from ..score_policy import is_control_failure
 
 # ASFF severity label mapping
@@ -50,6 +55,8 @@ _MAX_TITLE_LENGTH = 256
 _MAX_DESCRIPTION_LENGTH = 1024
 _MAX_REMEDIATION_TEXT_LENGTH = 512
 _MAX_PRODUCT_FIELD_LENGTH = 512
+_MAX_FINDING_ID_LENGTH = 512
+_INVALID_REGION_MESSAGE = "ASFF export requires a valid AWS Region. Set --region and rerun."
 
 
 def _truncate(text: str, max_length: int) -> str:
@@ -78,6 +85,32 @@ def _asff_check_identity(check_id: str) -> tuple[str, str]:
     return canonical_id, provider_id
 
 
+@cache
+def _partition_for_region(region: str) -> str:
+    if not isinstance(region, str) or not region:
+        raise ValueError(_INVALID_REGION_MESSAGE)
+    try:
+        return get_session().get_partition_for_region(region)
+    except UnknownRegionError as exc:
+        raise ValueError(_INVALID_REGION_MESSAGE) from exc
+
+
+def _bounded_finding_id(identity: str) -> str:
+    if len(identity) <= _MAX_FINDING_ID_LENGTH:
+        return identity
+    return f"sha256/{sha256(identity.encode('utf-8')).hexdigest()}"
+
+
+def _resource_identifies_instance(resource_id: str, instance_id: str) -> bool:
+    if resource_id == instance_id or resource_id.startswith(f"{instance_id}/"):
+        return True
+    arn = resource_id.split(":", 5)
+    if len(arn) != 6 or arn[0] != "arn" or arn[2] != "connect":
+        return False
+    instance_resource = f"instance/{instance_id}"
+    return arn[5] == instance_resource or arn[5].startswith(f"{instance_resource}/")
+
+
 def finding_to_asff(
     finding: Finding,
     account_id: str,
@@ -92,6 +125,11 @@ def finding_to_asff(
 
     methodology = finding.methodology
     canonical_check_id, provider_check_id = _asff_check_identity(finding.check_id)
+    finding_id = f"{generator_id}/{provider_check_id}/{finding.resource_id}"
+    if finding.instance_id and not _resource_identifies_instance(
+        finding.resource_id, finding.instance_id
+    ):
+        finding_id = f"{finding_id}#instance={finding.instance_id}"
     product_fields = {
         "amazon-connect-assessment/check-id": canonical_check_id,
         "amazon-connect-assessment/disposition": finding.disposition.value,
@@ -118,8 +156,11 @@ def finding_to_asff(
 
     return {
         "SchemaVersion": "2018-10-08",
-        "Id": f"{generator_id}/{provider_check_id}/{finding.resource_id}",
-        "ProductArn": f"arn:aws:securityhub:{region}:{account_id}:product/{account_id}/default",
+        "Id": _bounded_finding_id(finding_id),
+        "ProductArn": (
+            f"arn:{_partition_for_region(region)}:securityhub:"
+            f"{region}:{account_id}:product/{account_id}/default"
+        ),
         "GeneratorId": generator_id,
         "ProductFields": product_fields,
         "AwsAccountId": account_id,
@@ -178,31 +219,17 @@ def export_asff(
 
     Returns the path to the generated file.
     """
-    findings_asff = []
-    for finding in result.findings:
-        if not is_control_failure(finding):
-            continue
-        asff = finding_to_asff(
-            finding,
-            account_id=result.account_id,
-            region=result.region,
-        )
-        findings_asff.append(asff)
-
-    timestamp = to_utc(result.timestamp).strftime("%Y%m%d_%H%M%S")
+    findings_asff = [
+        finding_to_asff(finding, account_id=result.account_id, region=result.region)
+        for finding in result.findings
+        if is_control_failure(finding)
+    ]
     template = filename_template or "connect_assessment_{timestamp}_{account_id}"
-    base_filename = template.format(
-        timestamp=timestamp,
-        account_id=result.account_id,
-        region=result.region,
-        assessment_id=result.assessment_id,
-    )
-    # JSON and ASFF share a JSON extension and receive the same CLI template.
-    # Keep separate files when both formats are requested in one run.
-    filename = validate_report_filename(f"{base_filename.removesuffix('.json')}_asff.json")
+    filename = ReportGenerator._generate_filename(template, result, "asff")
     filepath = os.path.join(output_dir, filename)
 
-    with open(filepath, "w") as f:
+    os.makedirs(output_dir, exist_ok=True)
+    with open(filepath, "w", encoding="utf-8", opener=_private_opener) as f:
         json.dump({"Findings": findings_asff}, f, indent=2)
 
     return filepath

@@ -22,6 +22,8 @@ produces:
 """
 
 import json
+import os
+import stat
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -37,6 +39,7 @@ from amazon_connect_assessment.models import (
 )
 from amazon_connect_assessment.report.asff_export import (
     _MAX_DESCRIPTION_LENGTH,
+    _MAX_FINDING_ID_LENGTH,
     _MAX_REMEDIATION_TEXT_LENGTH,
     _MAX_TITLE_LENGTH,
     _truncate,
@@ -137,6 +140,35 @@ class TestFindingToAsffBasicShape:
         asff = finding_to_asff(finding, account_id="123456789012", region="us-east-1")
         assert asff["SchemaVersion"] == "2018-10-08"
 
+    @pytest.mark.parametrize(
+        ("region", "partition"),
+        [("us-east-1", "aws"), ("us-gov-west-1", "aws-us-gov"), ("cn-northwest-1", "aws-cn")],
+    )
+    def test_product_arn_uses_assessed_partition(self, region, partition):
+        payload = finding_to_asff(_finding(), account_id="123456789012", region=region)
+
+        assert payload["ProductArn"] == (
+            f"arn:{partition}:securityhub:{region}:123456789012:product/123456789012/default"
+        )
+
+    def test_long_resource_id_preserves_resource_and_uses_bounded_finding_id(self):
+        role_path = "/" + "x" * 510 + "/"
+        role_arn = f"arn:aws:iam::123456789012:role{role_path}RoleOne"
+        other_role_arn = f"arn:aws:iam::123456789012:role{role_path}RoleTwo"
+
+        def to_asff(resource_id):
+            return finding_to_asff(
+                _finding(resource_id=resource_id, resource_type="IAMRole"),
+                account_id="123456789012",
+                region="us-east-1",
+            )
+
+        payload = to_asff(role_arn)
+        assert len(payload["Id"]) <= _MAX_FINDING_ID_LENGTH
+        assert payload["Id"] == to_asff(role_arn)["Id"]
+        assert payload["Id"] != to_asff(other_role_arn)["Id"]
+        assert payload["Resources"][0]["Id"] == role_arn
+
     def test_export_uses_filename_template(self, tmp_path):
         result = SimpleNamespace(
             findings=[_finding()],
@@ -210,6 +242,38 @@ def test_asff_disposition_status_matrix_exports_only_failed_controls(
         assert payload["Findings"][0]["Compliance"]["Status"] == "FAILED"
 
 
+@pytest.mark.parametrize("region", [None, "", "unknown", "invalid-region"])
+def test_asff_rejects_unusable_region_when_a_failed_control_requires_it(region, tmp_path):
+    result = SimpleNamespace(
+        findings=[_finding()],
+        account_id="123456789012",
+        region=region,
+        timestamp=datetime(2026, 1, 1, 12, 0, 0),
+        assessment_id="assessment-123",
+    )
+
+    with pytest.raises(ValueError, match=r"ASFF export requires a valid AWS Region\."):
+        export_asff(result, str(tmp_path))
+
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("region", [None, "", "unknown"])
+def test_empty_asff_export_does_not_require_a_region(region, tmp_path):
+    result = SimpleNamespace(
+        findings=[],
+        account_id="123456789012",
+        region=region,
+        timestamp=datetime(2026, 1, 1, 12, 0, 0),
+        assessment_id="assessment-123",
+    )
+
+    path = export_asff(result, str(tmp_path))
+
+    with open(path, encoding="utf-8") as report_file:
+        assert json.load(report_file) == {"Findings": []}
+
+
 def test_asff_methodology_content_is_bounded_and_preserved(tmp_path):
     # Arrange
     methodology = FindingMethodology(
@@ -250,9 +314,63 @@ def test_asff_methodology_content_is_bounded_and_preserved(tmp_path):
     )
 
 
-def test_asff_top_level_identity_preserves_legacy_resource_shape_with_instance_id():
+def test_export_preserves_shared_resource_ids_across_scopes(tmp_path):
+    role = "arn:aws:iam::123456789012:role/SharedConnectRole"
+    findings = [
+        _finding(
+            resource_id=role,
+            resource_type="IAMRole",
+            instance_id="instance-1",
+            description="First observed result",
+        ),
+        _finding(
+            resource_id=role,
+            resource_type="IAMRole",
+            instance_id="instance-2",
+            description="Second observed result",
+        ),
+    ]
+    result = SimpleNamespace(
+        findings=findings,
+        account_id="123456789012",
+        region="us-east-1",
+        timestamp=datetime(2026, 1, 1, 12, 0, 0),
+        assessment_id="assessment-123",
+    )
+    original_umask = os.umask(0o022)
+    try:
+        path = export_asff(result, str(tmp_path / "new-output"))
+    finally:
+        os.umask(original_umask)
+    with open(path, encoding="utf-8") as report_file:
+        records = json.load(report_file)["Findings"]
+
+    assert len({record["Id"] for record in records}) == 2
+    assert [record["Description"] for record in records] == [f.description for f in findings]
+    assert [record["Resources"][0]["Id"] for record in records] == [role, role]
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+
+    for finding, multi_instance_record in zip(findings, records, strict=True):
+        result.findings = [finding]
+        path = export_asff(result, str(tmp_path), filename_template=finding.instance_id)
+        with open(path, encoding="utf-8") as report_file:
+            [single_instance_record] = json.load(report_file)["Findings"]
+        assert single_instance_record["ProductArn"] == multi_instance_record["ProductArn"]
+        assert single_instance_record["Id"] == multi_instance_record["Id"]
+
+
+@pytest.mark.parametrize(
+    "resource_id",
+    [
+        "instance-123",
+        "instance-123/contact-flow/flow-123",
+        "arn:aws:connect:us-east-1:123456789012:instance/instance-123/contact-flow/flow-123",
+    ],
+)
+def test_asff_preserves_legacy_id_when_resource_already_identifies_instance(resource_id):
     # Arrange
-    finding = _finding(instance_id="instance-123", resource_id="flow-123")
+    finding = _finding(instance_id="instance-123", resource_id=resource_id)
 
     # Act
     payload = finding_to_asff(
@@ -262,7 +380,7 @@ def test_asff_top_level_identity_preserves_legacy_resource_shape_with_instance_i
     )
 
     # Assert
-    assert payload["Id"] == "amazon-connect-assessment/sec-toll-fraud-001/flow-123"
+    assert payload["Id"] == f"amazon-connect-assessment/sec-toll-fraud-001/{resource_id}"
 
 
 @pytest.mark.parametrize(
@@ -279,7 +397,7 @@ def test_asff_renamed_journey_identity_uses_legacy_alias_and_canonical_field(
     finding = _finding(
         check_id=canonical_id,
         instance_id="instance-123",
-        resource_id="flow-123",
+        resource_id="instance-123",
     )
 
     # Act
@@ -290,7 +408,7 @@ def test_asff_renamed_journey_identity_uses_legacy_alias_and_canonical_field(
     )
 
     # Assert
-    assert payload["Id"] == (f"amazon-connect-assessment/{legacy_provider_id}/flow-123")
+    assert payload["Id"] == f"amazon-connect-assessment/{legacy_provider_id}/instance-123"
     assert payload["ProductFields"]["amazon-connect-assessment/check-id"] == canonical_id
 
 

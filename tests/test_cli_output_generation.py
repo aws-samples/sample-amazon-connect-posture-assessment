@@ -16,6 +16,7 @@ from amazon_connect_assessment.models import (
     Pillar,
     Severity,
 )
+from amazon_connect_assessment.report_generator import ReportGenerator
 
 
 class _FakeEngine:
@@ -228,3 +229,26 @@ def test_diff_rechecks_filename_that_depends_on_result(tmp_path, capsys):
     assert "Generated report would overwrite the --diff baseline" in capsys.readouterr().out
     assert baseline.read_text() == original_baseline
     assert list(tmp_path.iterdir()) == [baseline]
+
+
+@pytest.mark.parametrize("formats", [[], ["json"]])
+def test_diff_generates_one_current_json_and_compares_original_baseline(tmp_path, capsys, formats):
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(
+        '{"findings": [{"check_id": "test", "resource_id": "resource-1", "status": "fail"}]}'
+    )
+    config = {
+        "output": {"directory": str(tmp_path), "format": formats, "filename_template": "current"},
+        "cli": {"diff_baseline": str(baseline)},
+    }
+
+    with patch.object(
+        ReportGenerator,
+        "generate_json_report",
+        autospec=True,
+        side_effect=ReportGenerator.generate_json_report,
+    ) as write_json:
+        assert run_assessment(_FakeEngine(_empty_result()), config) is True
+    write_json.assert_called_once()
+    assert "Unverified: 1" in capsys.readouterr().out
+    assert json.loads((tmp_path / "current.json").read_text())["assessment_id"] == "current-run"

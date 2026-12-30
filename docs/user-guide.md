@@ -14,6 +14,7 @@ operations, and CI/CD usage. For configuration keys, see
   - [Repository workspace](#repository-workspace)
   - [AWS CloudShell](#aws-cloudshell)
   - [Contributor dependencies](#contributor-dependencies)
+- [AWS partition support](#aws-partition-support)
 - [AWS Access](#aws-access)
 - [Running Assessments](#running-assessments)
 - [Report Operations](#report-operations)
@@ -137,6 +138,24 @@ python -m amazon_connect_assessment.cli --help
 ```
 
 For installation failures, see [troubleshooting.md](troubleshooting.md).
+
+## AWS partition support
+
+This assessment release targets the commercial AWS partition (`aws`) in
+Regions that offer Amazon Connect Customer. Live end-to-end release testing
+covered US East (N. Virginia) (`us-east-1`).
+
+| Partition | Assessment release scope |
+|---|---|
+| AWS GovCloud (US) (`aws-us-gov`) | Unsupported and uncertified. Amazon Connect Customer is available in AWS GovCloud (US-West) (`us-gov-west-1`). This assessment has no end-to-end validation in that partition. |
+| AWS China (`aws-cn`) | Unsupported and uncertified. AWS lists no Amazon Connect Customer endpoint in the China (Beijing) or China (Ningxia) Region. |
+
+Local tests cover partition-aware ARN formatting for ASFF exports. Other
+assessment behavior depends on the availability of Connect features and the
+supporting AWS APIs in the target Region and partition.
+
+See [Amazon Connect Customer endpoints and quotas](https://docs.aws.amazon.com/general/latest/gr/connect_region.html)
+and [feature availability by Region](https://docs.aws.amazon.com/connect/latest/adminguide/regions.html).
 
 ## AWS Access
 
@@ -436,12 +455,13 @@ values.
 
 ### Export scope
 
-The top-level **Export** menu has intentionally different scope rules:
+The top-level **Export** menu follows **Report scope**:
 
-- **Full report data (JSON)** exports the complete embedded report across all
-  instances, independent of the current scope and findings filter.
-- **All findings, all instances (CSV)** exports every embedded finding,
-  independent of the current scope and findings filter.
+- **Report data for selected scope (JSON)** exports scoped findings, counts,
+  and journeys. Select **All instances** for the full download, including the
+  assessment-wide raw data, execution errors, and posture roadmap when present.
+- **Findings for selected scope (CSV)** exports every finding in the selected
+  report scope, independent of the findings table filter.
 - **Print scoped report / save as PDF** prints every finding in the current
   instance scope, independent of the on-screen filter and pagination. At **All
   instances**, it prints all instances.
@@ -524,10 +544,11 @@ python -m amazon_connect_assessment.cli \
   --output-dir ./reports
 ```
 
-The command prints resolved, new, and persistent failed controls, plus resolved
-and new manual-review candidates. Informational records are excluded. `--diff`
-always writes a current JSON report to the output directory for the comparison,
-even when `json` is not in `--output-format`.
+The command prints changes to confirmed failures and manual-review candidates.
+A matching current `PASS` resolves a baseline failure, `NOT_APPLICABLE` marks it
+no longer applicable, and missing or incomplete evaluation leaves it
+unverified. `--diff` always writes a current JSON report to the output
+directory for the comparison, even when `json` is not in `--output-format`.
 
 ## CI/CD
 

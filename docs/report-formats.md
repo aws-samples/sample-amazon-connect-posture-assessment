@@ -85,8 +85,10 @@ bundle, fonts, report-data JSON, and Journey Map into one offline file. It inclu
   where the phone-number or voice flow-association lookup fails. A failed
   lookup adds a notice for the affected instance.
 
-The JSON and CSV export actions remain explicitly labeled as full-assessment,
-all-instance exports. Print and PDF output follow the selected report scope.
+JSON, CSV, and print/PDF actions follow the selected report scope. The
+single-instance JSON download includes scoped findings, journeys, and counts.
+Assessment-wide raw data, execution errors, and the posture roadmap are available
+in the **All instances** JSON download.
 These in-browser exports use the report's own data shape and column set; use
 `--output-format json csv` for the JSON and CSV contracts documented below.
 
@@ -227,24 +229,38 @@ the import.
 file into batches before importing it. An ASFF file with no failed controls has
 an empty `Findings` array and needs no import.
 
+When there are findings to export, the assessment result must have a Region
+that the AWS SDK can resolve for the product ARN. An empty ASFF report can be
+written without a Region.
+
 ASFF uses resource type `Other`, preserves the Connect-specific resource type in
 tags, and includes disposition and bounded methodology fields in
-`ProductFields`. Finding identity is stable for the same provider control ID and
-resource ID, so re-importing an updated result updates the existing Security Hub CSPM
-finding instead of creating a duplicate. The two renamed Journey controls retain
-their historical provider IDs for this compatibility boundary; reports and
-catalogs still use canonical IDs. Journey aggregation can change resource
-identity from a phone number to an instance, so that migration is a new logical
-finding rather than an identity collision.
+`ProductFields`. The default product ARN uses the assessed Region's AWS
+partition. Local tests cover that formatting. For assessment support by
+partition, see [AWS partition support](user-guide.md#aws-partition-support).
+
+Finding IDs derive from the provider control ID and resource ID.
+When the resource ID does not already identify the assessed instance, the tool
+adds the instance ID to keep shared-resource findings distinct and stable across
+one-instance and multi-instance runs. Existing imports for such resources,
+including shared IAM roles, can have the old resource-only ID alongside the new
+instance-specific ID. The tool uses a deterministic hash for IDs over 512
+characters and keeps the full resource ID in `Resources`. The renamed Journey
+controls retain their historical provider IDs. Journey aggregation can change
+resource identity from a phone number to an instance, creating a new logical
+finding.
 
 ## Diff output
 
 `--diff BASELINE_JSON` compares the current run against a previous JSON report
-and prints the result to the console. Failed `CONTROL` records and failed
-manual-review candidates are compared separately, each as resolved, new, and
-persistent. Informational records never participate in the diff. Records match
-by canonical control ID (legacy aliases in the baseline are resolved) and
-instance, falling back to resource ID for older reports without `instance_id`.
+and prints the result to the console. It tracks confirmed failures and
+manual-review candidates independently. A matching current `PASS` resolves a
+baseline failure, `FAIL` leaves it persistent, and `NOT_APPLICABLE` marks it no
+longer applicable. A matching `SKIPPED` or `ERROR`, or a missing matching record,
+leaves the baseline failure unverified. A current failure without a matching
+baseline failure is new. Informational records are excluded. Records match by
+canonical control ID and instance, falling back to resource ID for older
+reports without `instance_id`. The diff accepts legacy control IDs.
 To produce the comparison, `--diff` always writes a current JSON report to the
 output directory, even when `json` is not in `--output-format`. The baseline
 must be a different file from every output in the current run.
