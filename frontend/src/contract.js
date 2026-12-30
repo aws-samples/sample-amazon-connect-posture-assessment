@@ -25,7 +25,7 @@ export const REQUIRED_FIELDS = {
     'scored_control_numerator', 'scored_control_denominator', 'scored_control_pass_rate',
   ],
   filters: ['default_severity', 'default_status', 'default_disposition'],
-  journey: ['entries', 'status'],
+  journey: ['entries', 'status', 'limitations'],
   pillar: ['id', 'label'],
   insight: ['type', 'message'],
   recommendation: ['priority', 'title', 'description', 'findings_count'],

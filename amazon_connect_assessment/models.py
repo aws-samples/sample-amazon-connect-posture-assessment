@@ -356,10 +356,10 @@ class AssessmentResult:
     a complete assessment run across one or more Connect instances.
 
     ``journey_map_entries`` powers the Customer Journey Map section of the
-    HTML report. It's a **phone-number-driven** view: one entry per
-    (instance, DID/toll-free) pair with a flow association (resolved
-    via ``connect:ListFlowAssociations`` — see
-    ``AssessmentEngine._compute_journey_map`` for why
+    HTML report. It's an **entry-point** view: one entry per entry point on
+    any channel (phone, SMS, WhatsApp, email, or observed flow) that targets
+    a renderable contact flow (resolved via ``connect:ListFlowAssociations``
+    — see ``AssessmentEngine._compute_journey_map`` for why
     ``ListPhoneNumbersV2``'s ``TargetArn`` cannot be used for this).
     Shape per entry::
 
@@ -377,10 +377,10 @@ class AssessmentResult:
             "fallback_html":          "<div class=\\"journey-fallback\\">...",
         }
 
-    Rationale for phone-first framing: only flows a real inbound number
-    terminates on are worth surfacing as "customer experience" — the
-    rest are subflows, test flows, or AWS-provided templates that no
-    caller ever enters directly.
+    Rationale for entry-point framing: only flows a customer can enter
+    directly are worth surfacing as "customer experience" — the rest are
+    subflows, test flows, or AWS-provided templates that no caller ever
+    enters directly.
     """
 
     assessment_id: str
@@ -400,6 +400,12 @@ class AssessmentResult:
     # Defaults to None so the report can distinguish "not run" (None)
     # from "ran and produced nothing" (dict with reason).
     journey_map_status: Optional[Dict[str, str]] = None
+    # ``journey_map_limitations`` names what discovery dropped even when the
+    # map renders: an entry point whose flow could not be read, a denied
+    # phone-number permission, or a failed voice discovery. Empty when
+    # nothing was dropped. Unlike ``journey_map_status`` it does not mean
+    # the section is empty, so a complete-looking map can still carry it.
+    journey_map_limitations: List[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

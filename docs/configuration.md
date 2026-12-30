@@ -351,10 +351,11 @@ says its dormant labels are reachability-only.
 
 The HTML Customer Journey Map renders every discovered entry point — phone,
 SMS, and WhatsApp numbers, email addresses, and observed entry flows — that
-reaches an available contact flow. An instance contributes entries only when it
-has at least one claimed phone number and its `ListPhoneNumbersV2` and voice
-`ListFlowAssociations` lookups succeed; an email-only or chat-only instance has
-no map entries. The map has no `top_n` setting. `max_paths_per_did` and
+reaches an available contact flow. Phone-number coverage is not a precondition:
+an email-only or chat-only instance still contributes its entries, and when
+`ListPhoneNumbersV2` or voice `ListFlowAssociations` fails or is denied, the
+entries on the other channels are still rendered. The map has no `top_n`
+setting. `max_paths_per_did` and
 `max_depth` control only the separate journey-scoring pipeline and its findings.
 `traffic_lookback_days` also changes the map, because it decides which observed
 entry flows are discovered. That pipeline performs bounded static enumeration, not exhaustive

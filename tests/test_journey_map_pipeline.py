@@ -42,6 +42,7 @@ from amazon_connect_assessment.engine import (
     _AccessDeniedListingFlowAssociations,
     _AccessDeniedListingPhoneNumbers,
 )
+from amazon_connect_assessment.journey.models import EntryPoint
 from amazon_connect_assessment.models import ConnectInstance, ContactFlow
 
 # ---------------------------------------------------------------------------
@@ -264,6 +265,63 @@ def _flow_association(phone: Dict[str, Any], flow_id: str) -> Dict[str, Any]:
         "FlowId": f"arn:aws:connect:us-east-1:111:instance/iid-1/contact-flow/{flow_id}",
         "ResourceType": "VOICE_PHONE_NUMBER",
     }
+
+
+def _multichannel_engine(
+    list_numbers: Any = None,
+    associations: Any = None,
+    access_denied: bool = False,
+) -> AssessmentEngine:
+    """Engine whose factory answers every call entry discovery makes.
+
+    Unlike ``_engine`` above, this answers ``search_email_addresses`` and
+    ``get_metric_data_v2`` so discovery can return SMS, WhatsApp, email and
+    observed entries instead of failing open to an empty list.
+    """
+    e = AssessmentEngine.__new__(AssessmentEngine)
+    e.config = {}
+    e.logger = MagicMock()
+    factory = MagicMock()
+    factory.get_connect_client.return_value = MagicMock()
+
+    list_resp = (
+        list_numbers
+        if list_numbers is not None
+        else {"ListPhoneNumbersSummaryList": [], "NextToken": None}
+    )
+    associations = associations or {}
+
+    def _dispatch(_client, operation_name, _service_name=None, **kwargs):
+        if operation_name == "list_phone_numbers_v2":
+            if access_denied:
+                raise PermissionError("denied: list_phone_numbers_v2")
+            return list_resp
+        if operation_name == "list_flow_associations":
+            return {
+                "FlowAssociationSummaryList": associations.get(kwargs.get("ResourceType"), []),
+                "NextToken": None,
+            }
+        if operation_name == "search_email_addresses":
+            return {
+                "EmailAddresses": [
+                    {
+                        "EmailAddressArn": item["ResourceId"],
+                        "EmailAddress": "support@example.com",
+                    }
+                    for item in associations.get("INBOUND_EMAIL", [])
+                ],
+                "NextToken": None,
+            }
+        if operation_name == "get_metric_data_v2":
+            return {"MetricResults": [], "NextToken": None}
+        raise AssertionError(f"unexpected operation: {operation_name}")
+
+    factory.call_api_with_resilience.side_effect = _dispatch
+    factory.is_access_denied.side_effect = lambda exc: (
+        access_denied and "list_phone_numbers_v2" in str(exc)
+    )
+    e.aws_client_factory = factory
+    return e
 
 
 # ---------------------------------------------------------------------------
@@ -621,6 +679,23 @@ class TestEmptyStateDiagnostics:
         assert status["reason"] == "list_phone_numbers_denied"
         assert "ListFlowAssociations" in status["hint"]
 
+    def test_denied_permission_message_names_the_dropped_entry_points(self):
+        # Phone numbers are denied and the only other entry point was dropped
+        # because its flow cannot be read. The empty state may name the
+        # permission, but it must not present that as the whole cause.
+        engine = _multichannel_engine(access_denied=True)
+        # Discovery found the email entry but dropped it before it became an
+        # entry target, so nothing else explains the empty map.
+        engine._journey_entry_points = {"iid-1": []}
+        engine._journey_entry_limitations = {"iid-1": ["support@example.com (flow flow-missing)"]}
+        entries, status = engine._compute_journey_map([_instance()])
+
+        assert entries == []
+        assert status is not None
+        assert status["reason"] == "list_phone_numbers_denied"
+        assert "flow-missing" in status["message"]
+        assert "not the only possible fix" in status["message"]
+
     def test_no_numbers_claimed_on_instance(self):
         engine = _engine(list_response={"ListPhoneNumbersSummaryList": [], "NextToken": None})
         entries, status = engine._compute_journey_map([_instance()])
@@ -644,6 +719,146 @@ class TestEmptyStateDiagnostics:
         entries, status = engine._compute_journey_map([_instance()])
         assert entries == []
         assert status["reason"] == "numbers_do_not_target_flows"
+
+
+# ---------------------------------------------------------------------------
+# Non-voice entry points
+# ---------------------------------------------------------------------------
+
+FLOW_ARN_PREFIX = "arn:aws:connect:us-east-1:111:instance/iid-1/contact-flow/"
+EMAIL_ARN = "arn:aws:connect:us-east-1:111:instance/iid-1/email-address/ea-1"
+
+
+class TestNonVoiceMapCoverage:
+    def test_email_only_instance_produces_map_entries(self):
+        engine = _multichannel_engine(
+            associations={
+                "INBOUND_EMAIL": [
+                    {"ResourceId": EMAIL_ARN, "FlowId": FLOW_ARN_PREFIX + "flow-ivr"}
+                ],
+            }
+        )
+        entries, status = engine._compute_journey_map([_instance()])
+
+        assert status is None
+        assert len(entries) == 1
+        entry = entries[0]
+        assert entry["channel"] == "EMAIL"
+        assert entry["entry_type"] == "EMAIL_ADDRESS"
+        assert entry["entry_identifier"] == "support@example.com"
+        assert entry["entry_label"] == "support@example.com · Email"
+        assert entry["phone_number"] == ""
+        assert entry["flow_id"] == "flow-ivr"
+        assert "Welcome to Acme" in entry["diagram_html"]
+
+    def test_list_phone_numbers_denied_still_renders_sms_and_email_entries(self):
+        sms_arn = "arn:aws:connect:us-east-1:111:phone-number/18885550202"
+        engine = _multichannel_engine(
+            access_denied=True,
+            associations={
+                "SMS_PHONE_NUMBER": [
+                    {"ResourceId": sms_arn, "FlowId": FLOW_ARN_PREFIX + "flow-sales"}
+                ],
+                "INBOUND_EMAIL": [
+                    {"ResourceId": EMAIL_ARN, "FlowId": FLOW_ARN_PREFIX + "flow-ivr"}
+                ],
+            },
+        )
+        entries, status = engine._compute_journey_map([_instance()])
+
+        assert status is None
+        assert [(e["channel"], e["entry_type"], e["flow_id"]) for e in entries] == [
+            ("CHAT", "SMS", "flow-sales"),
+            ("EMAIL", "EMAIL_ADDRESS", "flow-ivr"),
+        ]
+        assert entries[0]["entry_identifier"] == "sms:18885550202"
+        assert "Sales line." in entries[0]["diagram_html"]
+        assert entries[1]["entry_identifier"] == "support@example.com"
+
+    def test_empty_state_reason_is_not_no_phone_numbers_when_non_voice_entries_exist(self):
+        # Discovery found an email entry, but its flow is unavailable to the
+        # map — the empty state must not claim no phone numbers were found.
+        engine = _multichannel_engine()
+        engine._journey_entry_points = {
+            "iid-1": [EntryPoint("EMAIL", "EMAIL_ADDRESS", "support@example.com", "flow-missing")]
+        }
+        entries, status = engine._compute_journey_map([_instance()])
+
+        assert entries == []
+        assert status is not None
+        assert status["reason"] == "no_renderable_flows"
+
+    def test_rendered_map_names_a_denied_voice_permission(self):
+        # The map renders from SMS and email, but the role cannot list phone
+        # numbers, so every voice entry is missing. Nothing in the map says so.
+        sms_arn = "arn:aws:connect:us-east-1:111:phone-number/18885550202"
+        engine = _multichannel_engine(
+            access_denied=True,
+            associations={
+                "SMS_PHONE_NUMBER": [
+                    {"ResourceId": sms_arn, "FlowId": FLOW_ARN_PREFIX + "flow-sales"}
+                ],
+            },
+        )
+        entries, status = engine._compute_journey_map([_instance()])
+
+        assert status is None
+        assert [e["flow_id"] for e in entries] == ["flow-sales"]
+        assert any(
+            "connect:ListPhoneNumbersV2" in limitation
+            for limitation in engine._journey_map_limitations
+        )
+
+    def test_dropped_entry_is_logged_when_other_entries_still_render(self):
+        # A map that renders is not proof nothing was dropped: the email entry
+        # here targets a flow the map cannot read. Discovery's drop must be
+        # logged, or the user sees a complete-looking map missing a channel.
+        sms_arn = "arn:aws:connect:us-east-1:111:phone-number/18885550202"
+        engine = _multichannel_engine(
+            associations={
+                "SMS_PHONE_NUMBER": [
+                    {"ResourceId": sms_arn, "FlowId": FLOW_ARN_PREFIX + "flow-sales"}
+                ],
+                "INBOUND_EMAIL": [
+                    {"ResourceId": EMAIL_ARN, "FlowId": FLOW_ARN_PREFIX + "flow-missing"}
+                ],
+            }
+        )
+        entries, status = engine._compute_journey_map([_instance()])
+
+        assert status is None
+        assert [e["flow_id"] for e in entries] == ["flow-sales"]
+        logged = [
+            arg
+            for call in engine.logger.warning.call_args_list
+            for arg in call.args
+            if isinstance(arg, str)
+        ]
+        assert any("dropped" in message for message in logged)
+        assert any("flow-missing" in message for message in logged)
+        # The log is not enough: the result carries what was dropped, so a
+        # complete-looking map still says which entry points are missing.
+        assert any("flow-missing" in limitation for limitation in engine._journey_map_limitations)
+
+    def test_dropped_entry_is_named_in_the_empty_state(self):
+        # The email address exists and is associated with a flow, but the flow
+        # is not among the instance's parsed flows, so discovery drops the
+        # entry. The empty state must say an entry was dropped rather than
+        # claim no entry point was found (review on #30).
+        engine = _multichannel_engine(
+            associations={
+                "INBOUND_EMAIL": [
+                    {"ResourceId": EMAIL_ARN, "FlowId": FLOW_ARN_PREFIX + "flow-missing"}
+                ],
+            }
+        )
+        entries, status = engine._compute_journey_map([_instance()])
+
+        assert entries == []
+        assert status is not None
+        assert status["reason"] == "no_phone_numbers_claimed"
+        assert "dropped entry points" in status["message"]
+        assert "flow-missing" in status["message"]
 
 
 # ---------------------------------------------------------------------------
