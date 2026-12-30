@@ -88,6 +88,10 @@ all-instance exports. Print and PDF output follow the selected report scope.
 These in-browser exports use the report's own data shape and column set; use
 `--output-format json csv` for the JSON and CSV contracts documented below.
 
+An assessment with no discovered instances uses resolved account and Region
+metadata in either execution mode. The Journey Map reports `no_instances`
+or `skipped_by_config` when flow analysis was disabled.
+
 The report distinguishes measured control failures from review candidates and
 inventory. It shows **Not scored** when the denominator is zero.
 
@@ -239,7 +243,10 @@ persistent. Informational records never participate in the diff. Records match
 by canonical control ID (legacy aliases in the baseline are resolved) and
 instance, falling back to resource ID for older reports without `instance_id`.
 To produce the comparison, `--diff` always writes a current JSON report to the
-output directory, even when `json` is not in `--output-format`.
+output directory, even when `json` is not in `--output-format`. The baseline
+must be a different file from every output in the current run.
+The CLI checks filenames it can resolve from configuration before starting the
+assessment, then checks every resolved output before writing reports.
 
 ## Custom report shell templates
 

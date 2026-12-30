@@ -235,8 +235,9 @@ export AWS_PROFILE=my-profile
 ### Other top-level keys
 
 - `skip_flow_analysis: true` has the same effect as `--skip-flow-analysis`.
-- Checkpoints are written to `~/.amazon-connect-assessment/checkpoints`
-  (created `0700`) unless `--checkpoint-dir` names another directory.
+- Both execution modes write a checkpoint to `~/.amazon-connect-assessment/checkpoints`
+  (created `0700`) unless `--checkpoint-dir` names another directory or
+  `--no-checkpoints` disables it. A successful run removes its checkpoint.
 
 ## Configuration Examples
 
@@ -418,9 +419,10 @@ Local validation covers:
 - `--instance-id` must have the syntax of an instance ID (UUID). An assessment
   run checks whether it exists in the target region after contacting AWS.
 
-An assessment run using `--resume-assessment` also requires an existing
-checkpoint and cannot combine it with `--no-checkpoints`. `--validate-config`
-does not check checkpoint availability.
+An assessment run using `--resume-assessment` requires an existing checkpoint
+and reruns the full assessment with the same ID. Use the same target and options
+as the interrupted run. `--resume-assessment` cannot be combined with
+`--no-checkpoints`. `--validate-config` does not check checkpoint availability.
 
 `--parallel`/`--sequential` and `--verbose`/`--quiet` are mutually exclusive.
 

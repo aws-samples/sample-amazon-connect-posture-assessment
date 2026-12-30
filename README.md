@@ -164,9 +164,9 @@ report remains available offline without a CDN or backend service.
 It does not execute assessment checks or generate a report.
 
 Checks run in parallel by default. Use `--sequential`, `--max-workers`, and
-`--batch-size` to tune throughput, and `--resume-assessment` to continue an
-interrupted run. See the [User Guide](docs/user-guide.md) and
-[Performance Guide](docs/performance-optimization.md) for the full flag
+`--batch-size` to tune throughput, and `--resume-assessment` to rerun an
+interrupted assessment from the beginning using its checkpoint ID. See the
+[User Guide](docs/user-guide.md) and [Performance Guide](docs/performance-optimization.md) for the full flag
 reference, and the [Configuration Guide](docs/configuration.md) to persist your
 options in a YAML or JSON config file.
 

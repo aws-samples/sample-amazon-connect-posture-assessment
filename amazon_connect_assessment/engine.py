@@ -10,10 +10,12 @@ import logging
 import os
 import platform
 import sys
+import tempfile
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .analyzers import BaseAnalyzer
 from .aws_client_factory import AWSClientFactory
@@ -194,10 +196,15 @@ class AssessmentEngine:
                 }
             )
 
-            # Write with restrictive permissions (owner read/write only)
-            fd = os.open(checkpoint_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as f:
-                json.dump(checkpoint_data, f, indent=2, default=str)
+            fd, pending_path = tempfile.mkstemp(
+                prefix=".assessment_checkpoint_", dir=self.checkpoint_dir
+            )
+            try:
+                with os.fdopen(fd, "w") as f:
+                    json.dump(checkpoint_data, f, indent=2, default=str)
+                os.replace(pending_path, checkpoint_file)
+            finally:
+                Path(pending_path).unlink(missing_ok=True)
 
             self._current_checkpoint_file = checkpoint_file
             self.logger.debug(f"Checkpoint saved: {checkpoint_file}")
@@ -250,25 +257,17 @@ class AssessmentEngine:
 
     def resume_assessment(self, assessment_id: str) -> Optional[AssessmentResult]:
         """
-        Resume a previously interrupted assessment from checkpoint.
-
-        Currently restarts the assessment with the same ID. True incremental
-        resume (skipping already-completed instances) is not yet implemented.
+        Rerun the full assessment with the ID from an existing checkpoint.
 
         Returns:
             AssessmentResult if checkpoint found, None if no checkpoint exists.
         """
-        checkpoint_data = self._load_checkpoint(assessment_id)
-        if not checkpoint_data:
+        if not self._load_checkpoint(assessment_id):
             self.logger.info(f"No checkpoint found for assessment {assessment_id}")
             return None
 
-        self.logger.warning(
-            f"Resuming assessment {assessment_id} — note: this re-runs the full "
-            f"assessment with the same ID (incremental resume not yet supported)"
-        )
+        self.logger.info(f"Rerunning the full assessment with its original ID {assessment_id}")
         self._assessment_id = assessment_id
-        self._execution_errors = checkpoint_data.get("execution_errors", [])
         return self.run_assessment()
 
     def run_assessment(self) -> AssessmentResult:
@@ -295,6 +294,7 @@ class AssessmentEngine:
         self.logger.info(f"Starting assessment {assessment_id}")
 
         try:
+            self._save_checkpoint({"phase": "started"})
             # Discover Connect instances
             # The instance count is needed to calculate the workflow-step
             # denominator, so discovery cannot be emitted as a numbered step
@@ -304,8 +304,7 @@ class AssessmentEngine:
             self.logger.info(f"Discovered {len(instances)} Connect instances")
 
             # Initialize progress tracking based on discovered instances
-            if self._total_steps == 0:  # Only initialize if not resuming
-                self._initialize_progress_tracking(len(instances))
+            self._initialize_progress_tracking(len(instances))
 
             # Save initial checkpoint
             self._save_checkpoint(
@@ -386,11 +385,10 @@ class AssessmentEngine:
             self._update_progress("Generating final results")
             summary = self._generate_summary(all_findings)
             # Generate metadata first to get account info
-            metadata = self._generate_metadata()
+            metadata = self._generate_metadata(analyzed_instances)
 
-            # Get account ID and region from metadata or extract from instances
+            # Get account ID from metadata or extract from instances
             account_id = metadata.aws_account_id
-            region = metadata.aws_region
 
             # If still unknown, try to extract from Connect instance ARNs
             if account_id == "unknown" and analyzed_instances:
@@ -408,19 +406,6 @@ class AssessmentEngine:
                 except Exception as e:
                     self.logger.debug(f"Could not extract account ID from instance ARN: {str(e)}")
 
-            # If region still unknown, try to extract from instances
-            if region == "unknown" and analyzed_instances:
-                try:
-                    # Extract region from first instance ARN
-                    first_instance_arn = analyzed_instances[0].instance_arn
-                    if first_instance_arn:
-                        arn_parts = first_instance_arn.split(":")
-                        if len(arn_parts) >= 4:
-                            region = arn_parts[3]
-                            self.logger.debug(f"Extracted region from instance ARN: {region}")
-                except Exception as e:
-                    self.logger.debug(f"Could not extract region from instance ARN: {str(e)}")
-
             # Build the Customer Journey Map — one entry per entry point
             # (phone number, SMS, WhatsApp, email, or observed flow) that
             # targets a contact flow. Runs after checks so
@@ -434,7 +419,7 @@ class AssessmentEngine:
                 assessment_id=assessment_id,
                 timestamp=datetime.now(timezone.utc),
                 account_id=account_id,
-                region=region,
+                region=metadata.aws_region,
                 instances=analyzed_instances,
                 findings=all_findings,
                 summary=summary,
@@ -477,6 +462,7 @@ class AssessmentEngine:
         """Return every ListInstances summary in the configured region."""
         instance_summaries: List[Dict[str, Any]] = []
         next_token = None
+        seen_tokens = set()
         while True:
             kwargs = {}
             if next_token:
@@ -486,6 +472,9 @@ class AssessmentEngine:
             next_token = response.get("NextToken")
             if not next_token:
                 break
+            if next_token in seen_tokens:
+                raise RuntimeError("connect:ListInstances returned a repeated pagination token.")
+            seen_tokens.add(next_token)
         return instance_summaries
 
     def _instance_not_found_message(
@@ -522,9 +511,9 @@ class AssessmentEngine:
                     s for s in instance_summaries if s["Id"] == target_instance_id
                 ]
                 if not instance_summaries:
-                    error_msg = self._instance_not_found_message(target_instance_id, all_summaries)
-                    self.logger.error(error_msg)
-                    self._execution_errors.append(error_msg)
+                    raise ValueError(
+                        self._instance_not_found_message(target_instance_id, all_summaries)
+                    )
 
             instances = []
             for instance_summary in instance_summaries:
@@ -553,6 +542,8 @@ class AssessmentEngine:
 
                 except Exception as e:
                     error_msg = f"Failed to get details for instance {instance_summary.get('Id', 'unknown')}: {str(e)}"
+                    if target_instance_id:
+                        raise RuntimeError(error_msg) from e
                     self.logger.error(error_msg)
                     self._execution_errors.append(error_msg)
 
@@ -1714,27 +1705,38 @@ class AssessmentEngine:
             scored_control_denominator=scored_control_denominator,
         )
 
-    def _generate_metadata(self) -> AssessmentMetadata:
+    @staticmethod
+    def _extract_region_from_instances(instances: Sequence[ConnectInstance]) -> str:
+        """Return the Region from an available Connect instance ARN."""
+        for instance in instances:
+            arn = instance.instance_arn
+            if not isinstance(arn, str):
+                continue
+            parts = arn.split(":", 5)
+            if (
+                len(parts) == 6
+                and parts[0] == "arn"
+                and parts[2] == "connect"
+                and parts[3]
+                and parts[5].startswith("instance/")
+            ):
+                return parts[3]
+        return "unknown"
+
+    def _generate_metadata(self, instances: Sequence[ConnectInstance] = ()) -> AssessmentMetadata:
         execution_time = time.time() - self._start_time if self._start_time else 0.0
 
-        # Get AWS account information from credentials if available.
-        #
-        # NOTE: the CLI stores the region under config["aws"]["region"] (see
-        # ConfigurationManager._get_default_config / merge_cli_args_with_config),
-        # not at the top level. Check both so a --region flag or config-file
-        # aws.region setting actually reaches the report metadata instead of
-        # falling through to the ARN-extraction fallback (or "unknown") every
-        # time. account_id has the same top-level/nested split for consistency,
-        # though in practice it's almost always populated from
-        # validate_credentials() below.
-        account_id = self.config.get("account_id") or self.config.get("aws", {}).get(
-            "account_id", "unknown"
-        )
-        region = self.config.get("region") or self.config.get("aws", {}).get("region", "unknown")
-        if not region:
-            region = "unknown"
-        if not account_id:
-            account_id = "unknown"
+        aws_config = self.config.get("aws", {})
+        account_id = self.config.get("account_id") or aws_config.get("account_id") or "unknown"
+
+        # The factory applies the AWS_DEFAULT_REGION and us-east-1 defaults.
+        client_region = getattr(self.aws_client_factory, "region", None)
+        if isinstance(client_region, str) and client_region not in ("", "unknown"):
+            region = client_region
+        else:
+            region = self.config.get("region") or aws_config.get("region")
+        if not region or region == "unknown":
+            region = self._extract_region_from_instances(instances)
 
         # Try to get account info from AWS if not in config
         if account_id == "unknown":

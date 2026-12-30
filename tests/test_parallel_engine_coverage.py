@@ -7,6 +7,7 @@ paths without hitting real AWS.
 """
 
 import json
+from pathlib import Path
 from threading import Event
 from unittest.mock import Mock, patch
 
@@ -25,6 +26,7 @@ from amazon_connect_assessment.parallel_engine import (
     ParallelAssessmentEngine,
     create_optimized_engine,
 )
+from amazon_connect_assessment.report.asff_export import export_asff
 from tests.conftest import build_action, build_contact_flow
 
 
@@ -70,6 +72,73 @@ def _factory():
     factory.list_attached_role_policies_resilient.return_value = {"AttachedPolicies": []}
     factory.list_connect_instances_resilient.return_value = {"InstanceSummaryList": []}
     return factory
+
+
+@pytest.mark.parametrize("engine_type", [AssessmentEngine, ParallelAssessmentEngine])
+@pytest.mark.parametrize(
+    ("client_region", "instance_arn", "expected_region"),
+    [
+        ("us-west-2", None, "us-west-2"),
+        ("us-west-2", "", "us-west-2"),
+        (None, "arn:aws:connect:us-east-1:123456789012:instance/inst-0", "us-east-1"),
+    ],
+)
+def test_assessment_records_resolved_region_in_result_and_metadata(
+    engine_type, client_region, instance_arn, expected_region, tmp_path
+):
+    factory = _factory()
+    factory.region = client_region
+    instances = []
+    if instance_arn is not None:
+        instances = _make_instances(1)
+        instances[0].instance_arn = instance_arn
+    engine = engine_type(
+        factory,
+        config={"aws": {"account_id": "123456789012", "region": None}, "skip_flow_analysis": True},
+        checkpoint_dir=str(tmp_path),
+    )
+    engine.enable_checkpoints(False)
+    register_all_checks(
+        engine.check_registry, check_ids={"security-iam-001"}, skip_flow_analysis=True
+    )
+
+    with patch.object(engine, "discover_instances", return_value=instances):
+        result = engine.run_assessment()
+
+    assert result.region == expected_region
+    assert result.metadata.aws_region == expected_region
+    assert result.execution_errors == []
+    payload = json.loads(Path(export_asff(result, str(tmp_path))).read_text(encoding="utf-8"))
+    if instances:
+        (finding,) = payload["Findings"]
+        assert finding["ProductArn"] == (
+            f"arn:aws:securityhub:{expected_region}:123456789012:product/123456789012/default"
+        )
+    else:
+        assert payload == {"Findings": []}
+
+
+@pytest.mark.parametrize("skip_flow_analysis", [False, True])
+def test_empty_assessment_metadata_matches_across_engines(skip_flow_analysis):
+    results = []
+    for engine_type in (AssessmentEngine, ParallelAssessmentEngine):
+        factory = _factory()
+        factory.region = "us-east-1"
+        factory.validate_credentials.return_value.is_valid = True
+        factory.validate_credentials.return_value.account_id = "123456789012"
+        engine = engine_type(factory, config={"skip_flow_analysis": skip_flow_analysis})
+        engine.enable_checkpoints(False)
+        results.append(engine.run_assessment())
+
+    for result in results:
+        assert result.account_id == result.metadata.aws_account_id == "123456789012"
+        assert result.region == result.metadata.aws_region == "us-east-1"
+        assert not result.findings and not result.instances and not result.journey_map_entries
+        assert result.journey_map_status["reason"] == (
+            "skipped_by_config" if skip_flow_analysis else "no_instances"
+        )
+    assert results[0].summary == results[1].summary
+    assert results[0].journey_map_status == results[1].journey_map_status
 
 
 @pytest.mark.parametrize("engine_type", [AssessmentEngine, ParallelAssessmentEngine])
@@ -159,6 +228,33 @@ class TestParallelEngineRunAssessment:
         engine.add_analyzer(Analyzer(factory))
         assert len(engine._analyze_instances_parallel([failed, healthy])) == 2
         assert engine.get_execution_errors() == ["Analyzer failed for inst-0: analysis failed"]
+
+    def test_checkpoint_restart_reanalyzes_instances_with_the_original_id(self, tmp_path):
+        factory = _factory()
+        engine = ParallelAssessmentEngine(factory, checkpoint_dir=str(tmp_path), max_workers=2)
+        instances = _make_instances(1)
+        with (
+            patch.object(engine, "discover_instances", return_value=instances),
+            patch.object(engine, "_analyze_instances_parallel", side_effect=KeyboardInterrupt),
+            pytest.raises(KeyboardInterrupt),
+        ):
+            engine.run_assessment()
+
+        assessment_id = engine._assessment_id
+        engine._save_checkpoint({"phase": "checks_in_progress", "checked_instances": 1})
+        resumed = ParallelAssessmentEngine(factory, checkpoint_dir=str(tmp_path), max_workers=2)
+        assert resumed.has_checkpoint(assessment_id)
+        with (
+            patch.object(resumed, "discover_instances", return_value=instances),
+            patch.object(
+                resumed, "_analyze_instances_parallel", wraps=resumed._analyze_instances_parallel
+            ) as analyze,
+        ):
+            result = resumed.resume_assessment(assessment_id)
+
+        analyze.assert_called_once_with(instances)
+        assert result.assessment_id == assessment_id
+        assert not resumed.has_checkpoint(assessment_id)
 
     @pytest.mark.parametrize("engine_type", [AssessmentEngine, ParallelAssessmentEngine])
     @pytest.mark.parametrize("denied_operation", [None, "ListContactFlows", "DescribeContactFlow"])
@@ -396,6 +492,8 @@ class TestParallelEngineRunAssessment:
         stats = engine.get_performance_stats()
         assert stats["parallel_execution_stats"]["total_checks"] > 0
         assert stats["max_workers"] == 2
+        assert 0 < stats["parallel_execution_stats"]["fastest_check"]
+        assert engine._current_step == engine._total_steps
 
     def test_progress_counters_reset_between_runs(self):
         # Regression test: _completed_checks / _total_checks_planned used

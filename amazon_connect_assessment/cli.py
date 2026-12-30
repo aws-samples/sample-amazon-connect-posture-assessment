@@ -30,12 +30,13 @@ from .engine import AssessmentEngine
 from .logging_config import configure_aws_logging, setup_logging
 from .models import (
     LEGACY_PILLAR_ALIASES,
+    AssessmentResult,
     CheckStatus,
     FindingDisposition,
     Pillar,
     normalize_pillar_name,
 )
-from .report_generator import ReportGenerator
+from .report_generator import ReportGenerator, format_report_filename
 from .score_policy import (
     FindingScoreClassification,
     compute_scored_control_counts,
@@ -43,6 +44,7 @@ from .score_policy import (
 )
 
 REPORTS_DIRECTORY = "reports"
+_DEFAULT_REPORT_FILENAME_TEMPLATE = "connect_assessment_{timestamp}_{account_id}"
 
 _INSTANCE_ID_PATTERN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
@@ -473,7 +475,7 @@ Examples:
   # Customize parallel execution
   amazon-connect-assessment --max-workers 8 --batch-size 15
 
-  # Resume interrupted assessment
+  # Restart an interrupted assessment with its original ID
   amazon-connect-assessment --resume-assessment 12345678-1234-1234-1234-123456789012
 
 Environment Variables:
@@ -695,7 +697,7 @@ Configuration Files:
     execution_group.add_argument(
         "--resume-assessment",
         metavar="ASSESSMENT_ID",
-        help="Resume a previously interrupted assessment",
+        help="Rerun the full assessment using the original ID from a checkpoint",
     )
     execution_group.add_argument(
         "--checkpoint-dir",
@@ -931,6 +933,46 @@ def _nearest_existing_path(path: str) -> str:
     return path
 
 
+def _check_diff_output_collision(
+    config: Dict[str, Any], result: Optional[AssessmentResult] = None
+) -> None:
+    cli_opts = config.get("cli", {})
+    baseline = cli_opts.get("diff_baseline")
+    if not baseline:
+        return
+    if not os.path.isfile(baseline):
+        raise ValueError(f"--diff baseline file not found: {baseline}")
+
+    output = config.get("output", {})
+    output_dir = output.get("directory") or REPORTS_DIRECTORY
+    template = output.get("filename_template") or _DEFAULT_REPORT_FILENAME_TEMPLATE
+    aws = config.get("aws", {})
+    configured_fields = {
+        "account_id": config.get("account_id") or aws.get("account_id"),
+        "region": aws.get("region"),
+        "assessment_id": cli_opts.get("resume_assessment"),
+    }
+    known_fields = {
+        key: value for key, value in configured_fields.items() if value and value != "unknown"
+    }
+
+    for fmt in dict.fromkeys([*output.get("format", ["html"]), "json"]):
+        if result is None:
+            try:
+                filename = format_report_filename(template, fmt, **known_fields)
+            except KeyError:
+                # A template that needs result metadata is checked before writing.
+                return
+        else:
+            filename = ReportGenerator._generate_filename(template, result, fmt)
+        path = os.path.join(output_dir, filename)
+        if os.path.exists(path) and os.path.samefile(path, baseline):
+            raise ValueError(
+                f"Generated report would overwrite the --diff baseline: {path}. "
+                "Choose a different --output-dir or --output-filename."
+            )
+
+
 def validate_run_inputs(config: Dict[str, Any], log_file: Optional[str] = None) -> List[str]:
     """
     Check inputs that would otherwise fail only after the assessment has run.
@@ -1005,8 +1047,17 @@ def validate_run_inputs(config: Dict[str, Any], log_file: Optional[str] = None) 
                         f"--diff baseline {baseline} is not an assessment JSON report "
                         "(no 'findings')"
                     )
-            except (OSError, json.JSONDecodeError) as e:
+                elif isinstance(data, dict) and not isinstance(data["findings"], list):
+                    errors.append(
+                        f"--diff baseline {baseline} has a 'findings' field that is not a list"
+                    )
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
                 errors.append(f"--diff baseline {baseline} is not valid JSON: {e}")
+            if not errors:
+                try:
+                    _check_diff_output_collision(config)
+                except (OSError, ValueError) as e:
+                    errors.append(str(e))
 
     requested = {
         "--checks": cli_opts.get("checks") or [],
@@ -1343,6 +1394,7 @@ def run_assessment(
     logger = logging.getLogger("cli")
 
     try:
+        _check_diff_output_collision(config)
         # Show execution mode information
         from .parallel_engine import ParallelAssessmentEngine
 
@@ -1353,13 +1405,13 @@ def run_assessment(
         else:
             logger.info("Running assessment with sequential execution")
 
-        # Check if resuming assessment
+        # Check whether to restart an assessment using its checkpoint ID
         resume_id = config.get("cli", {}).get("resume_assessment")
         if resume_id:
-            logger.info(f"Attempting to resume assessment {resume_id}")
+            logger.info(f"Attempting to restart assessment {resume_id} from its checkpoint ID")
             result = engine.resume_assessment(resume_id)
             if not result:
-                logger.error(f"Could not resume assessment {resume_id}")
+                logger.error(f"Could not restart assessment {resume_id}")
                 return False
         else:
             # Run new assessment
@@ -1377,7 +1429,7 @@ def run_assessment(
                 logger.info(
                     f"Processed {parallel_stats.get('parallel_batches', 0)} parallel batches"
                 )
-                if parallel_stats.get("fastest_check", 0) > 0:
+                if 0 < parallel_stats.get("fastest_check", 0) < float("inf"):
                     logger.info(
                         f"Check time range: {parallel_stats.get('fastest_check', 0):.3f}s - {parallel_stats.get('slowest_check', 0):.3f}s"
                     )
@@ -1386,21 +1438,24 @@ def run_assessment(
         output_config = config.get("output", {})
         output_formats = output_config.get("format", ["html"])
         filename_template = output_config.get("filename_template")
-        default_filename_template = "connect_assessment_{timestamp}_{account_id}"
         output_dir = output_config.get("directory") or REPORTS_DIRECTORY
 
+        _check_diff_output_collision(config, result)
         # Ensure output directory exists
         os.makedirs(output_dir, exist_ok=True)
 
         report_generator = ReportGenerator()
 
+        diff_baseline = config.get("cli", {}).get("diff_baseline")
+
         generated_report_paths: List[str] = []
+        current_json_path = None
 
         for fmt in output_formats:
             if fmt == "html":
                 # Generate proper filename for HTML report
                 html_filename = report_generator._generate_filename(
-                    filename_template or default_filename_template,
+                    filename_template or _DEFAULT_REPORT_FILENAME_TEMPLATE,
                     result,
                     "html",
                 )
@@ -1411,13 +1466,13 @@ def run_assessment(
                 generated_report_paths.append(html_path)
                 logger.info(f"HTML report generated: {html_path}")
             elif fmt == "json":
-                report_path = report_generator.generate_json_report(
+                current_json_path = report_generator.generate_json_report(
                     result,
                     output_dir,
                     filename_template=filename_template,
                 )
-                generated_report_paths.append(report_path)
-                logger.info(f"JSON report generated: {report_path}")
+                generated_report_paths.append(current_json_path)
+                logger.info(f"JSON report generated: {current_json_path}")
             elif fmt == "csv":
                 report_path = report_generator.generate_csv_report(
                     result,
@@ -1438,17 +1493,16 @@ def run_assessment(
                 logger.info(f"ASFF report generated: {asff_path}")
 
         # Run diff if a baseline was provided
-        diff_baseline = config.get("cli", {}).get("diff_baseline")
         if diff_baseline:
             from .report.findings_diff import diff_from_files, print_diff
 
-            # We need a current JSON to compare — generate one temporarily
-            temp_json_path = report_generator.generate_json_report(
-                result,
-                output_dir,
-                filename_template=filename_template,
-            )
-            diff_result = diff_from_files(diff_baseline, temp_json_path)
+            if current_json_path is None:
+                current_json_path = report_generator.generate_json_report(
+                    result,
+                    output_dir,
+                    filename_template=filename_template,
+                )
+            diff_result = diff_from_files(diff_baseline, current_json_path)
             print_diff(diff_result)
 
         # Print summary

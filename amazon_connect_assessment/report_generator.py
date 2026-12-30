@@ -61,6 +61,15 @@ def validate_report_filename(filename: str) -> str:
     return filename
 
 
+def format_report_filename(template: str, extension: str, **fields: str) -> str:
+    filename = template.format(**fields)
+    if extension == "asff":
+        filename = f"{filename.removesuffix('.json')}_asff.json"
+    elif not filename.endswith(f".{extension}"):
+        filename = f"{filename}.{extension}"
+    return validate_report_filename(filename)
+
+
 class ReportGenerator:
     """
     Generates rich HTML reports with interactive features for Amazon Connect assessments.
@@ -632,8 +641,8 @@ class ReportGenerator:
             self.logger.error(f"Failed to generate CSV report: {str(e)}")
             raise
 
+    @staticmethod
     def _generate_filename(
-        self,
         template: str,
         assessment_result: AssessmentResult,
         extension: str,
@@ -649,25 +658,14 @@ class ReportGenerator:
         Returns:
             Generated filename
         """
-        # Extract variables for substitution
-        timestamp = to_utc(assessment_result.timestamp).strftime("%Y%m%d_%H%M%S")
-        account_id = assessment_result.account_id
-        region = assessment_result.region
-        assessment_id = assessment_result.assessment_id
-
-        # Substitute variables in template
-        filename = template.format(
-            timestamp=timestamp,
-            account_id=account_id,
-            region=region,
-            assessment_id=assessment_id,
+        return format_report_filename(
+            template,
+            extension,
+            timestamp=to_utc(assessment_result.timestamp).strftime("%Y%m%d_%H%M%S"),
+            account_id=assessment_result.account_id,
+            region=assessment_result.region,
+            assessment_id=assessment_result.assessment_id,
         )
-
-        # Ensure proper extension
-        if not filename.endswith(f".{extension}"):
-            filename = f"{filename}.{extension}"
-
-        return validate_report_filename(filename)
 
     def _prepare_template_context(
         self,

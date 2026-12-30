@@ -54,6 +54,31 @@ class TestMergedConfigValidation:
 
 
 class TestValidateRunInputs:
+    def test_diff_collision_exits_before_aws_initialization(self, tmp_path, monkeypatch, capsys):
+        baseline = tmp_path / "assessment_us-east-1.json"
+        baseline.write_text('{"findings": []}')
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "amazon-connect-assessment",
+                "--region",
+                "us-east-1",
+                "--output-dir",
+                str(tmp_path),
+                "--output-filename",
+                "assessment_{region}",
+                "--diff",
+                str(baseline),
+            ],
+        )
+
+        with patch.object(cli, "initialize_assessment_components") as initialize:
+            assert cli.main() == 1
+
+        initialize.assert_not_called()
+        assert "Generated report would overwrite the --diff baseline" in capsys.readouterr().out
+
     def test_unknown_check_ids_are_listed(self):
         errors = validate_run_inputs(_merged("--checks", "nope-001", "security-iam-001"))
 
@@ -102,9 +127,12 @@ class TestValidateRunInputs:
         bad_json.write_text("{not json")
         not_report = tmp_path / "other.json"
         not_report.write_text(json.dumps({"hello": 1}))
+        malformed_findings = tmp_path / "assessment.json"
+        malformed_findings.write_text('{"findings": {}}')
 
         assert "not valid JSON" in validate_run_inputs(_merged("--diff", str(bad_json)))[0]
         assert "no 'findings'" in validate_run_inputs(_merged("--diff", str(not_report)))[0]
+        assert "not a list" in validate_run_inputs(_merged("--diff", str(malformed_findings)))[0]
 
     def test_valid_diff_baseline_passes(self, tmp_path):
         report = tmp_path / "report.json"
@@ -188,6 +216,17 @@ class TestMainFailsFast:
         assert code == 1
         init.assert_not_called()
         assert "unknown check ID(s) nope-001" in capsys.readouterr().out
+
+    def test_non_utf8_diff_baseline_exits_before_aws_setup(self, tmp_path, monkeypatch, capsys):
+        baseline = tmp_path / "baseline.json"
+        baseline.write_bytes(b'{"findings": [], "description": "\xff"}')
+
+        with patch.object(cli, "initialize_assessment_components") as init:
+            code = self._run_main(monkeypatch, "--diff", str(baseline))
+
+        assert code == 1
+        init.assert_not_called()
+        assert f"--diff baseline {baseline} is not valid JSON" in capsys.readouterr().out
 
     def test_validate_config_flag_checks_cli_values(self, monkeypatch, capsys):
         code = self._run_main(monkeypatch, "--validate-config", "--s3-bucket", "Bad_Bucket")

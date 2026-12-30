@@ -179,6 +179,12 @@ Capacity checks need `servicequotas:ListAWSDefaultServiceQuotas` and
 skipped finding names the denied action. Restore that access and rerun the
 assessment.
 
+### `connect:ListInstances returned a repeated pagination token.`
+
+Instance discovery stopped because Connect returned a token already used in the
+same listing. Rerun the assessment. If it recurs, check the regional Connect
+endpoint and the service response before relying on instance coverage.
+
 ### `Skipped: connect:SearchUsers did not return a complete user inventory.`
 
 The user security profile and cost configuration checks need every page of
@@ -368,6 +374,14 @@ in the current **Report scope**, not only the current property filter, pillar
 tab, sort order, or page. Choose the intended instance before printing. Use the
 table's **Export page (CSV)** action when you need the current filtered page
 instead.
+
+### Generated report would overwrite the --diff baseline
+
+The configured output directory and filename resolve to the baseline file.
+The CLI checks filenames it can resolve from configuration before the assessment.
+Names that depend on the assessment result are checked before reports are written.
+Use a different `--output-dir` or `--output-filename` so the comparison can
+preserve both reports.
 
 ### Custom report template fails before assessment
 
