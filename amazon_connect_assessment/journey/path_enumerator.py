@@ -8,30 +8,28 @@ to terminal outcomes using iterative DFS with depth and path-count bounds.
 import logging
 from typing import Any, Dict, List, Tuple
 
+from ..parsers.flow_patterns import PHONE_TRANSFER_ACTION_TYPES
 from .models import EntryPoint, JourneyNode, JourneyPath, PhoneNumberEntry, SuperGraph
+from .transfer_targets import CROSS_FLOW_ACTIONS
 
 logger = logging.getLogger("journey.path_enumerator")
 
+_QUEUE_TRANSFER_ACTIONS = {
+    "TransferToQueue",
+    "TransferContactToQueue",
+    "DequeueContactAndTransferToQueue",
+}
+_NATIVE_PHONE_TRANSFER = "TransferParticipantToThirdParty"
+_NATIVE_CALLBACK = "CreateCallbackContact"
+
 # Terminal action types and their outcome classification.
 TERMINAL_ACTIONS = {
-    "TransferToQueue": "agent_queue",
-    "TransferContactToQueue": "agent_queue",
+    **dict.fromkeys(_QUEUE_TRANSFER_ACTIONS, "agent_queue"),
     "DisconnectParticipant": "disconnect",
     "EndFlowExecution": "disconnect",
     "CreateCallback": "callback",
-    "SetCallbackNumber": "callback",
-    "TransferContactToPhoneNumber": "external_transfer",
-    "TransferToPhoneNumber": "external_transfer",
-}
-
-# Cross-flow action types — kept in sync with super_graph.CROSS_FLOW_ACTIONS.
-# A node of one of these types with no outgoing super-graph edge means the
-# target flow reference couldn't be statically resolved (dynamic/attribute
-# reference), not that the caller's journey actually dead-ends here.
-_CROSS_FLOW_ACTION_TYPES = {
-    "TransferToFlow",
-    "TransferContactToFlow",
-    "InvokeFlowModule",
+    _NATIVE_CALLBACK: "callback",
+    **dict.fromkeys(PHONE_TRANSFER_ACTION_TYPES, "external_transfer"),
 }
 
 MAX_PATHS_PER_ENTRY = 200
@@ -204,25 +202,56 @@ def _enumerate_from_entry(
             )
             continue
 
-        # Check if terminal.
+        successors = graph.successors(current_key)
         terminal_type = TERMINAL_ACTIONS.get(node.action_type)
-        if terminal_type:
-            flows_seen = list(dict.fromkeys(n.flow_id for n in current_path))
-            paths.append(
-                JourneyPath(
-                    entry_identifier=entry_number,
-                    entry_type=entry_type,
-                    entry_channel=entry_channel,
-                    nodes=current_path,
-                    terminal_type=terminal_type,
-                    terminal_details=_extract_terminal_details(node),
-                    flows_traversed=flows_seen,
-                )
+        native_callback = node.action_type == _NATIVE_CALLBACK
+        if native_callback and node.default_transition_target is not None:
+            # Successful creation follows the authored default when one exists.
+            terminal_type = None
+            if node.default_transition_target not in successors:
+                limitations.append("callback creation has no readable continuation")
+                successors = graph.error_adjacency.get(current_key, [])
+                if not successors:
+                    continue
+
+        resume_after_transfer = False
+        if terminal_type == "external_transfer":
+            # Infer resume mode from the authored default branch when the flag is absent.
+            resume = node.parameters.get(
+                "ContinueFlowExecution",
+                node.action_type == _NATIVE_PHONE_TRANSFER
+                and node.default_transition_target is not None,
             )
-            continue
+            resume_after_transfer = str(resume).casefold() == "true"
+            if resume_after_transfer and node.default_transition_target not in successors:
+                limitations.append("resumable phone transfer has no readable continuation")
+                successors = graph.error_adjacency.get(current_key, [])
+        if terminal_type:
+            # A resumable voice transfer still ends the journey if the caller hangs up.
+            if not resume_after_transfer or entry_channel == "VOICE":
+                flows_seen = list(dict.fromkeys(n.flow_id for n in current_path))
+                paths.append(
+                    JourneyPath(
+                        entry_identifier=entry_number,
+                        entry_type=entry_type,
+                        entry_channel=entry_channel,
+                        nodes=current_path,
+                        terminal_type=terminal_type,
+                        terminal_details=_extract_terminal_details(node),
+                        flows_traversed=flows_seen,
+                    )
+                )
+            if not resume_after_transfer:
+                # Configured error outcomes can continue after a terminal action.
+                successors = (
+                    graph.error_adjacency.get(current_key, [])
+                    if native_callback or terminal_type in {"agent_queue", "external_transfer"}
+                    else []
+                )
+            if not successors:
+                continue
 
         # Expand successors.
-        successors = graph.successors(current_key)
         if not successors:
             flows_seen = list(dict.fromkeys(n.flow_id for n in current_path))
 
@@ -240,7 +269,7 @@ def _enumerate_from_entry(
             # Give it its own terminal_type so journey_scorer can decide
             # whether/how to surface it, rather than conflating it with an
             # actual dead end.
-            if node.action_type in _CROSS_FLOW_ACTION_TYPES:
+            if node.action_type in CROSS_FLOW_ACTIONS:
                 limitations.append("unresolved dynamic transfer target")
                 paths.append(
                     JourneyPath(
@@ -276,7 +305,7 @@ def _enumerate_from_entry(
             )
             continue
 
-        for succ_key in successors:
+        for succ_key in dict.fromkeys(successors):
             if succ_key in visited:
                 loop_backs_dropped += 1
             else:
@@ -306,10 +335,12 @@ def _extract_terminal_details(node: JourneyNode) -> Dict[str, Any]:
     }
     params = node.parameters
 
-    if node.action_type in ("TransferToQueue", "TransferContactToQueue"):
+    if node.action_type in _QUEUE_TRANSFER_ACTIONS:
         details["queue"] = params.get("QueueId", params.get("Queue", "unknown"))
 
-    elif node.action_type in ("TransferContactToPhoneNumber", "TransferToPhoneNumber"):
-        details["phone_number"] = params.get("PhoneNumber", "unknown")
+    elif node.action_type in PHONE_TRANSFER_ACTION_TYPES:
+        details["phone_number"] = params.get(
+            "ThirdPartyPhoneNumber", params.get("PhoneNumber", "unknown")
+        )
 
     return details

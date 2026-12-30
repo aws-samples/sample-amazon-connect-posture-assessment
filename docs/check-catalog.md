@@ -428,12 +428,32 @@ they are catalog records rather than a second findings model:
 The journey pipeline discovers entry points on every channel (voice, SMS,
 WhatsApp, and inbound email flow associations, plus flows observed starting
 contacts through `GetMetricDataV2`), builds an instance-wide
-flow graph, and performs bounded static path enumeration with a maximum depth of
-50, 200 paths per entry point, and 5,000 paths per instance. Path-local cycle
+flow graph, and performs bounded static path enumeration. Topology and path
+construction resolve static `ContactFlowId` values supplied as bare IDs or
+Connect contact flow ARNs against the same parsed inventory. Enumeration defaults
+to a maximum depth of 50 and 200 paths per entry point, with a fixed cap of
+5,000 paths per instance. Path-local cycle
 edges are pruned, while the separate iterative structural closure still reaches
 every statically resolvable node. A depth, path, or step cap, dynamic target, or
-unresolved flow reference marks enumeration incomplete. These limits prevent an
-exhaustive-runtime claim: a known structural defect can still fail, while clean
+unresolved flow reference marks enumeration incomplete. A successful queue
+transfer ends the path, while configured at-capacity and error branches are
+followed. Successful `CreateCallbackContact` continues through its authored
+next action, or records a callback outcome when the flow supplies no
+`NextAction`. Error branches are still traversed. A configured success target
+that is missing from the graph marks journey coverage incomplete. External
+phone transfers follow configured failure routes and continue
+after the remote party disconnects when **Resume flow after disconnect** is enabled.
+A resumable voice transfer also has an external-transfer outcome for callers
+who hang up before the flow resumes.
+When `TransferParticipantToThirdParty` omits `ContinueFlowExecution`, an
+authored default transition (`NextAction`) indicates resume mode. An omitted
+setting with no default transition means the transfer ends the flow. A resumable
+transfer with no readable default continuation marks journey coverage incomplete.
+The model classifies `EndFlowExecution` as a disconnect. The actual contact
+outcome can depend on runtime state.
+Connect flow modules are outside the fetched contact-flow inventory and
+remain unresolved. These limits prevent an exhaustive-runtime claim: a known
+structural defect can still fail, while clean
 but incomplete evidence is not treated as proof that every possible route is
 safe. The pipeline emits one aggregate outcome for each selected Journey-backed
 control. `--skip-flow-analysis` excludes all controls that require flow analysis,

@@ -33,15 +33,9 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from ..aws_client_factory import AWSClientFactory
 from ..models import ContactFlowGraph
 from .models import CHANNELS, EntryPoint, PhoneNumberEntry, TierAssignment
+from .transfer_targets import CROSS_FLOW_ACTIONS, resolve_transfer_target
 
 logger = logging.getLogger("journey.topology")
-
-# Transfer action types that indicate cross-flow reachability.
-_TRANSFER_ACTIONS = {
-    "TransferToFlow",
-    "TransferContactToFlow",
-    "InvokeFlowModule",
-}
 
 
 @dataclass
@@ -561,6 +555,7 @@ def _resolve_flow_channel_traffic(
         for i in range(0, len(flow_ids), _METRIC_FILTER_BATCH):
             batch = flow_ids[i : i + _METRIC_FILTER_BATCH]
             next_token: Optional[str] = None
+            seen_tokens: Set[str] = set()
             while True:
                 kwargs: Dict[str, Any] = {
                     "ResourceArn": instance_arn,
@@ -595,6 +590,9 @@ def _resolve_flow_channel_traffic(
                 next_token = resp.get("NextToken")
                 if not next_token:
                     break
+                if next_token in seen_tokens:
+                    raise ValueError("Repeated NextToken from get_metric_data_v2")
+                seen_tokens.add(next_token)
     except Exception as e:  # noqa: BLE001
         if factory.is_access_denied(e):
             traffic.status = "access_denied"
@@ -645,33 +643,12 @@ def _compute_transitive_reachability(
 
         graph = parsed_flows[flow_id]
         for action in graph.actions.values():
-            if action.action_type in _TRANSFER_ACTIONS:
-                target = _resolve_static_transfer(action, parsed_flows)
+            if action.action_type in CROSS_FLOW_ACTIONS:
+                target = resolve_transfer_target(action, parsed_flows)
                 if target and target not in reachable:
                     stack.append(target)
 
     return reachable
-
-
-def _resolve_static_transfer(action, parsed_flows: Dict[str, ContactFlowGraph]) -> Optional[str]:
-    """Resolve a static transfer target flow ID from action parameters."""
-    params = action.parameters or {}
-
-    # Try ContactFlowId
-    flow_ref = params.get("ContactFlowId")
-    if isinstance(flow_ref, str) and flow_ref in parsed_flows:
-        return flow_ref
-    if isinstance(flow_ref, dict):
-        val = flow_ref.get("Value", "")
-        if val in parsed_flows:
-            return val
-
-    # Try FlowModuleId
-    module_ref = params.get("FlowModuleId") or params.get("ContactFlowModuleId")
-    if isinstance(module_ref, str) and module_ref in parsed_flows:
-        return module_ref
-
-    return None
 
 
 def _tier_for(entry: EntryPoint) -> str:

@@ -434,6 +434,7 @@ amazon_connect_assessment/
 │   ├── models.py             # PhoneNumberEntry, SuperGraph, JourneyPath, JourneyScore
 │   ├── topology.py           # Entry-point discovery on every channel, tier classification
 │   ├── super_graph.py        # Stitches flows at transfer edges into instance-wide graph
+│   ├── transfer_targets.py   # Shared static target resolution for topology and graph construction
 │   ├── path_enumerator.py    # Bounded iterative DFS: depth 50 and 200 paths per entry (defaults),
 │   │                         #   5,000 paths per instance and 100,000 steps per entry (constants)
 │   ├── channels.py           # Per-channel journey scoring rules

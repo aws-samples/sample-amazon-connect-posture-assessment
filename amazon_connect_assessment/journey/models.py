@@ -90,6 +90,8 @@ class JourneyNode:
     action_id: str
     action_type: str
     parameters: Dict[str, Any] = field(default_factory=dict)
+    callback_successor: Optional[str] = None
+    default_transition_target: Optional[str] = None  # Authored target, even if unresolved
 
     @property
     def key(self) -> str:
@@ -193,6 +195,7 @@ class SuperGraph:
     entry_points: Dict[str, str] = field(default_factory=dict)
     # flow_id → entry node key
     dynamic_references: List[Dict[str, Any]] = field(default_factory=list)
+    error_adjacency: Dict[str, List[str]] = field(default_factory=dict)
 
     def successors(self, node_key: str) -> List[str]:
         return self.adjacency.get(node_key, [])

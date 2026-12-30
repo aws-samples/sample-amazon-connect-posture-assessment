@@ -373,6 +373,9 @@ on any channel.
   that starts contacts on a channel without being reachable from that
   channel's associations is mapped as an *observed* entry point. Queue, hold,
   and whisper flows are never treated as entry points.
+  Reachability follows static flow transfers whether the target is stored as
+  a flow ID or a contact flow ARN. Starts on a sub-flow already reachable for
+  that channel do not create a second entry.
 - **Channel-appropriate scoring.** Each journey is scored with its channel's
   rules. Authentication and self-service containment apply to voice and chat;
   callback offers to voice only; dead ends to every channel. A finding names

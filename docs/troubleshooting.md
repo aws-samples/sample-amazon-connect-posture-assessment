@@ -158,6 +158,13 @@ means the external transfer review encountered missing or unreadable phone
 destinations. Find the affected actions under `unresolved_transfers` in the
 finding's JSON evidence and inspect their destination configuration.
 
+### Callback creation has no readable continuation
+
+The journey coverage limitation `callback creation has no readable continuation`
+means `CreateCallbackContact` specifies a `NextAction` that the assessment
+could not find in the flow graph. Check the callback block's success target.
+The assessment still follows any readable error branches.
+
 ### `connect:ListBots returned Lex V2 records without AliasArn.`
 
 The analyzer skips those records and keeps the integrations it can identify,
