@@ -196,6 +196,14 @@ describe('report data contract', () => {
     assert.deepEqual(contractViolations(fixture()), []);
   });
 
+  it('validates journey warnings when present and accepts older data', () => {
+    const data = fixture();
+    delete data.journey.warnings;
+    assert.deepEqual(contractViolations(data), []);
+    data.journey.warnings = [{ instance_id: 'i-0001' }];
+    assert.deepEqual(contractViolations(data), ['data.journey.warnings[0].message']);
+  });
+
   it('detects missing nested fields with their path', () => {
     const data = fixture();
     delete data.findings[0].description_html;
@@ -400,6 +408,36 @@ describe('report instance scope', () => {
     assert.equal(scoped.stats.total_checks, 3);
     assert.equal(scoped.stats.journey_findings, 1);
     assert.equal(scoped.stats.registered_checks, 2);
+  });
+
+  it('keeps journey coverage warnings with the affected instance', () => {
+    const data = twoInstanceReport();
+    const warning = { instance_id: 'i-0002', message: 'Voice entries may be missing.' };
+    data.journey.warnings = [warning];
+
+    assert.deepEqual(scopeReportData(data, 'all').journey.warnings, [warning]);
+    assert.deepEqual(scopeReportData(data, 'i-0001').journey.warnings, []);
+    assert.deepEqual(scopeReportData(data, 'i-0002').journey.warnings, [warning]);
+  });
+
+  it('keeps an aggregate journey diagnosis outside individual scopes', () => {
+    const data = twoInstanceReport();
+    const warning = { instance_id: 'i-0002', message: 'Voice entries may be missing.' };
+    const status = { reason: 'list_phone_numbers_denied', message: 'Voice listing denied.' };
+    data.journey = { entries: [], status, warnings: [warning] };
+
+    assert.equal(scopeReportData(data, 'all').journey.status, status);
+    assert.equal(scopeReportData(data, 'i-0001').journey.status, null);
+    assert.deepEqual(scopeReportData(data, 'i-0001').journey.warnings, []);
+    assert.equal(scopeReportData(data, 'i-0002').journey.status, null);
+    assert.deepEqual(scopeReportData(data, 'i-0002').journey.warnings, [warning]);
+
+    data.journey.status = { reason: 'skipped_by_config', message: 'Flow analysis skipped.' };
+    assert.equal(scopeReportData(data, 'i-0001').journey.status, data.journey.status);
+
+    data.instances = data.instances.slice(0, 1);
+    data.journey.status = status;
+    assert.equal(scopeReportData(data, 'i-0001').journey.status, status);
   });
 
   it('includes unattributed findings only in All scope and exposes their policy', () => {

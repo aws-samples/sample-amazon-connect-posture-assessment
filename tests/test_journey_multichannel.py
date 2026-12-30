@@ -653,7 +653,7 @@ class TestHtmlMapTargets:
         engine = AssessmentEngine.__new__(AssessmentEngine)
         engine.logger = MagicMock()
         if cached is not None:
-            engine._journey_entry_points = {IID: cached}
+            engine._journey_entry_points = {IID: (cached, False, [])}
         return engine
 
     def test_discovered_non_voice_entries_are_added_to_voice_numbers(self):
@@ -668,7 +668,7 @@ class TestHtmlMapTargets:
             ]
         )
         numbers = [{"PhoneNumberArn": "a", "PhoneNumber": "+12065550101", "PhoneNumberType": "DID"}]
-        targets, non_flow = engine._journey_map_targets(
+        targets, non_flow, _, _ = engine._journey_map_targets(
             MagicMock(instance_id=IID), numbers, {"a": "flow-ivr"}
         )
         assert [(t["channel"], t["entry_type"]) for t in targets] == [
@@ -689,7 +689,9 @@ class TestHtmlMapTargets:
         # no voice entries, and the map replaced its own voice lookup with it.
         engine = self._engine([EntryPoint("EMAIL", "EMAIL_ADDRESS", "a@example.com", "flow-email")])
         numbers = [{"PhoneNumberArn": "a", "PhoneNumber": "+1", "PhoneNumberType": "DID"}]
-        targets, _ = engine._journey_map_targets(MagicMock(instance_id=IID), numbers, {"a": "f"})
+        targets, _, _, _ = engine._journey_map_targets(
+            MagicMock(instance_id=IID), numbers, {"a": "f"}
+        )
         assert ("VOICE", "f") in [(t["channel"], t["flow_id"]) for t in targets]
 
     def test_map_discovers_entries_when_journey_findings_did_not_run(self):
@@ -700,14 +702,14 @@ class TestHtmlMapTargets:
         engine.config = {}
         engine._parse_journey_flows = lambda instance, parser: (_flows(), [])
         instance = MagicMock(instance_id=IID, instance_arn=INSTANCE_ARN, display_name="x")
-        targets, _ = engine._journey_map_targets(instance, [], {})
+        targets, _, _, _ = engine._journey_map_targets(instance, [], {})
         assert ("CHAT", "SMS") in [(t["channel"], t["entry_type"]) for t in targets]
 
     def test_discovery_failure_falls_back_to_voice_only(self):
         engine = self._engine()
         engine._parse_journey_flows = MagicMock(side_effect=RuntimeError("boom"))
         numbers = [{"PhoneNumberArn": "a", "PhoneNumber": "+1", "PhoneNumberType": "DID"}]
-        targets, non_flow = engine._journey_map_targets(
+        targets, non_flow, _, _ = engine._journey_map_targets(
             MagicMock(instance_id=IID, display_name="x"), numbers, {"a": "flow-ivr"}
         )
         assert [(t["channel"], t["flow_id"]) for t in targets] == [("VOICE", "flow-ivr")]

@@ -361,11 +361,10 @@ class AssessmentResult:
     a complete assessment run across one or more Connect instances.
 
     ``journey_map_entries`` powers the Customer Journey Map section of the
-    HTML report. It's a **phone-number-driven** view: one entry per
-    (instance, DID/toll-free) pair with a flow association (resolved
-    via ``connect:ListFlowAssociations`` — see
-    ``AssessmentEngine._compute_journey_map`` for why
-    ``ListPhoneNumbersV2``'s ``TargetArn`` cannot be used for this).
+    HTML report. It's an **entry-point** view: one entry per entry point on
+    any channel that targets a renderable contact flow. Configured entry
+    points use ``connect:ListFlowAssociations`` and observed entry points
+    use flow traffic metrics.
     Shape per entry::
 
         {
@@ -375,17 +374,22 @@ class AssessmentResult:
             "phone_type":             "DID" | "TOLL_FREE" | ...,
             "phone_country_code":     "US",
             "phone_description":      "" | "...",
+            "channel":                "VOICE",
+            "entry_type":             "DID",
+            "entry_identifier":       "+18005551234",
+            "entry_label":            "+18005551234",
             "flow_id":                "...",
             "flow_name":              "Main IVR",
             "flow_type":              "CONTACT_FLOW",
-            "mermaid_diagram":        "flowchart LR\\n  ...",
-            "fallback_html":          "<div class=\\"journey-fallback\\">...",
+            "diagram_html":           "...",
+            "diagram_model":          {"nodes": {...}, "edges": {...}},
+            "exports":                {"formats": {...}},
         }
 
-    Rationale for phone-first framing: only flows a real inbound number
-    terminates on are worth surfacing as "customer experience" — the
-    rest are subflows, test flows, or AWS-provided templates that no
-    caller ever enters directly.
+    Rationale for entry-point framing: only flows a customer can enter
+    directly are worth surfacing as "customer experience" — the rest are
+    subflows, test flows, or AWS-provided templates that no caller ever
+    enters directly.
     """
 
     assessment_id: str
@@ -405,6 +409,8 @@ class AssessmentResult:
     # Defaults to None so the report can distinguish "not run" (None)
     # from "ran and produced nothing" (dict with reason).
     journey_map_status: Optional[Dict[str, str]] = None
+    # Entry discovery and inventory notices can accompany a populated map.
+    journey_map_warnings: List[Dict[str, str]] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

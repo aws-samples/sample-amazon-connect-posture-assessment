@@ -72,6 +72,7 @@ class EntryDiscovery:
     limitations: List[str] = field(default_factory=list)
     incomplete_channels: Set[str] = field(default_factory=set)
     denied_permissions: List[str] = field(default_factory=list)
+    has_unavailable_entry_targets: bool = False
 
 
 def discover_entry_points(
@@ -131,6 +132,7 @@ def discover_entry_points(
 
     def _add(entry: EntryPoint) -> None:
         if entry.contact_flow_id not in parsed_flows:
+            found.has_unavailable_entry_targets = True
             found.limitations.append(
                 f"{entry.channel} {entry.entry_type} entry targets flow "
                 f"{entry.contact_flow_id}, which is unavailable or unparseable"

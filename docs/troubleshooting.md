@@ -346,6 +346,20 @@ npm run check
 Then return to the repository root and regenerate the HTML report. Also inspect
 the browser console for a visible report-data schema or bundle error.
 
+### Customer Journey Map reports incomplete coverage
+
+The **Incomplete journey map coverage** notice names the affected instance and
+identifies a failed voice lookup, channel discovery gap, or incomplete flow
+inventory. The report still displays available entries. If access was denied,
+check the named Connect permission on the assessing role and rerun the assessment.
+If the map reports `incomplete_flow_inventory`, inspect the assessment errors
+for the failed inventory request before retrying.
+If the map reports `incomplete_entry_discovery`, review the coverage warning
+for the affected instance and channels. Check the assessment logs for the
+failed lookup before retrying.
+If the map reports `no_renderable_flows`, check that the targeted contact flows
+are readable and that the role is allowed `connect:DescribeContactFlow`.
+
 ### Report scope or drill-down shows unexpected findings
 
 **Report scope** applies to the executive summary, metrics, charts,

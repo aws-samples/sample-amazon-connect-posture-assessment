@@ -37,12 +37,14 @@ from __future__ import annotations
 from typing import Any, Dict, List
 from unittest.mock import MagicMock
 
+import pytest
+
 from amazon_connect_assessment.engine import (
     AssessmentEngine,
     _AccessDeniedListingFlowAssociations,
     _AccessDeniedListingPhoneNumbers,
 )
-from amazon_connect_assessment.models import ConnectInstance, ContactFlow
+from amazon_connect_assessment.models import CheckStatus, ConnectInstance, ContactFlow
 
 # ---------------------------------------------------------------------------
 # Fixtures + factory helpers
@@ -266,6 +268,67 @@ def _flow_association(phone: Dict[str, Any], flow_id: str) -> Dict[str, Any]:
     }
 
 
+def _multichannel_engine(
+    list_numbers: Any = None,
+    associations: Any = None,
+    phone_error: Exception | None = None,
+    voice_association_error: Exception | None = None,
+    email_association_error: Exception | None = None,
+) -> AssessmentEngine:
+    """Engine whose factory answers every call entry discovery makes.
+
+    Unlike ``_engine`` above, this answers ``search_email_addresses`` and
+    ``get_metric_data_v2`` so discovery can return SMS, WhatsApp, email and
+    observed entries instead of failing open to an empty list.
+    """
+    e = AssessmentEngine.__new__(AssessmentEngine)
+    e.config = {}
+    e.logger = MagicMock()
+    factory = MagicMock()
+    factory.get_connect_client.return_value = MagicMock()
+
+    list_resp = (
+        list_numbers
+        if list_numbers is not None
+        else {"ListPhoneNumbersSummaryList": [], "NextToken": None}
+    )
+    associations = associations or {}
+
+    def _dispatch(_client, operation_name, _service_name=None, **kwargs):
+        if operation_name == "list_phone_numbers_v2":
+            if phone_error:
+                raise phone_error
+            return list_resp
+        if operation_name == "list_flow_associations":
+            if kwargs.get("ResourceType") == "VOICE_PHONE_NUMBER" and voice_association_error:
+                raise voice_association_error
+            if kwargs.get("ResourceType") == "INBOUND_EMAIL" and email_association_error:
+                raise email_association_error
+            return {
+                "FlowAssociationSummaryList": associations.get(kwargs.get("ResourceType"), []),
+                "NextToken": None,
+            }
+        if operation_name == "search_email_addresses":
+            return {
+                "EmailAddresses": [
+                    {
+                        "EmailAddressArn": item["ResourceId"],
+                        "EmailAddress": "support@example.com",
+                    }
+                    for item in associations.get("INBOUND_EMAIL", [])
+                ],
+                "NextToken": None,
+            }
+        if operation_name == "get_metric_data_v2":
+            return {"MetricResults": [], "NextToken": None}
+        raise AssertionError(f"unexpected operation: {operation_name}")
+
+    factory.call_api_with_resilience.side_effect = _dispatch
+    factory.is_access_denied.side_effect = lambda exc: isinstance(exc, PermissionError)
+    e.aws_client_factory = factory
+    return e
+
+
 # ---------------------------------------------------------------------------
 # Happy paths
 # ---------------------------------------------------------------------------
@@ -288,7 +351,7 @@ class TestPhoneToFlowMapping:
                 "NextToken": None,
             },
         )
-        entries, status = engine._compute_journey_map([_instance()])
+        entries, status, _ = engine._compute_journey_map([_instance()])
         assert status is None
         assert len(entries) == 2
         numbers = {e["phone_number"] for e in entries}
@@ -327,7 +390,7 @@ class TestPhoneToFlowMapping:
             }
         }
 
-        entries, status = engine._compute_journey_map([_instance()])
+        entries, status, _ = engine._compute_journey_map([_instance()])
         model = entries[0]["diagram_model"]
         ai_node = next(node for node in model["nodes"].values() if node["ai"])
         setup_node = next(node for node in model["nodes"].values() if node["scope"])
@@ -393,7 +456,7 @@ class TestPhoneToFlowMapping:
             "Queue": {"Name": "BasicQueue"}
         }
 
-        entries, status = engine._compute_journey_map([instance])
+        entries, status, _ = engine._compute_journey_map([instance])
         transfer = next(
             node
             for node in entries[0]["diagram_model"]["nodes"].values()
@@ -422,7 +485,7 @@ class TestPhoneToFlowMapping:
         factory.describe_lex_v2_bot_alias_resilient.side_effect = RuntimeError("denied")
         factory.get_qconnect_assistant_resilient.side_effect = RuntimeError("denied")
 
-        entries, status = engine._compute_journey_map([_instance()])
+        entries, status, _ = engine._compute_journey_map([_instance()])
         model = entries[0]["diagram_model"]
         ai_node = next(node for node in model["nodes"].values() if node["ai"])
 
@@ -454,7 +517,7 @@ class TestPhoneToFlowMapping:
                 "NextToken": None,
             },
         )
-        entries, status = engine._compute_journey_map([_instance()])
+        entries, status, _ = engine._compute_journey_map([_instance()])
         assert status is None
         assert len(entries) == 1
         assert entries[0]["phone_number"] == "+18005551212"
@@ -479,7 +542,7 @@ class TestPhoneToFlowMapping:
                 "NextToken": None,
             },
         )
-        entries, _ = engine._compute_journey_map([_instance()])
+        entries, _, _ = engine._compute_journey_map([_instance()])
         assert [e["phone_number"] for e in entries] == [
             "+18005550001",
             "+18005551212",
@@ -506,7 +569,7 @@ class TestPhoneToFlowMapping:
                 "NextToken": None,
             },
         )
-        entries, _ = engine._compute_journey_map([_instance()])
+        entries, _, _ = engine._compute_journey_map([_instance()])
         assert len(entries) == 2
         assert entries[0]["diagram_html"] == entries[1]["diagram_html"]
         assert entries[0]["exports"] == entries[1]["exports"]
@@ -523,7 +586,7 @@ class TestPhoneToFlowMapping:
                 "NextToken": None,
             },
         )
-        entries, status = engine._compute_journey_map([_instance()])
+        entries, status, _ = engine._compute_journey_map([_instance()])
         # No renderable diagram for the only bound number — treat as
         # empty and produce a diagnostic status.
         assert entries == []
@@ -542,7 +605,7 @@ class TestPhoneToFlowMapping:
                 "NextToken": None,
             },
         )
-        entries, _ = engine._compute_journey_map([_instance()])
+        entries, _, _ = engine._compute_journey_map([_instance()])
         e = entries[0]
         expected_keys = {
             "instance_id",
@@ -574,7 +637,7 @@ class TestEmptyStateDiagnostics:
     def test_skip_flow_analysis_config(self):
         engine = _engine()
         engine.config = {"skip_flow_analysis": True}
-        entries, status = engine._compute_journey_map([_instance()])
+        entries, status, _ = engine._compute_journey_map([_instance()])
         assert entries == []
         assert status["reason"] == "skipped_by_config"
 
@@ -588,19 +651,19 @@ class TestEmptyStateDiagnostics:
         # invocation.
         engine = _engine()
         engine.config = {"cli": {"skip_flow_analysis": True}}
-        entries, status = engine._compute_journey_map([_instance()])
+        entries, status, _ = engine._compute_journey_map([_instance()])
         assert entries == []
         assert status["reason"] == "skipped_by_config"
 
     def test_no_instances(self):
         engine = _engine()
-        entries, status = engine._compute_journey_map([])
+        entries, status, _ = engine._compute_journey_map([])
         assert entries == []
         assert status["reason"] == "no_instances"
 
     def test_list_phone_numbers_denied(self):
         engine = _engine(access_denied=True)
-        entries, status = engine._compute_journey_map([_instance()])
+        entries, status, _ = engine._compute_journey_map([_instance()])
         assert entries == []
         assert status["reason"] == "list_phone_numbers_denied"
         assert "ListPhoneNumbersV2" in status["hint"]
@@ -616,14 +679,14 @@ class TestEmptyStateDiagnostics:
             },
             flow_associations_access_denied=True,
         )
-        entries, status = engine._compute_journey_map([_instance()])
+        entries, status, _ = engine._compute_journey_map([_instance()])
         assert entries == []
         assert status["reason"] == "list_phone_numbers_denied"
         assert "ListFlowAssociations" in status["hint"]
 
     def test_no_numbers_claimed_on_instance(self):
         engine = _engine(list_response={"ListPhoneNumbersSummaryList": [], "NextToken": None})
-        entries, status = engine._compute_journey_map([_instance()])
+        entries, status, _ = engine._compute_journey_map([_instance()])
         assert entries == []
         assert status["reason"] == "no_phone_numbers_claimed"
 
@@ -641,9 +704,138 @@ class TestEmptyStateDiagnostics:
             },
             flow_associations={"FlowAssociationSummaryList": [], "NextToken": None},
         )
-        entries, status = engine._compute_journey_map([_instance()])
+        entries, status, _ = engine._compute_journey_map([_instance()])
         assert entries == []
         assert status["reason"] == "numbers_do_not_target_flows"
+
+
+# ---------------------------------------------------------------------------
+# Non-voice entry points
+# ---------------------------------------------------------------------------
+
+FLOW_ARN_PREFIX = "arn:aws:connect:us-east-1:111:instance/iid-1/contact-flow/"
+EMAIL_ARN = "arn:aws:connect:us-east-1:111:instance/iid-1/email-address/ea-1"
+
+
+class TestNonVoiceMapCoverage:
+    @pytest.mark.parametrize("numbers", [[], [_phone("+18005551212")]])
+    @pytest.mark.parametrize("cache_discovery", [False, True])
+    def test_failed_email_discovery_is_reported_when_map_is_empty(self, numbers, cache_discovery):
+        engine = _multichannel_engine(
+            list_numbers={"ListPhoneNumbersSummaryList": numbers},
+            email_association_error=PermissionError("email lookup denied"),
+        )
+        instance = _instance()
+        if cache_discovery:
+            engine._compute_journey_findings([instance])
+
+        entries, status, warnings = engine._compute_journey_map([instance])
+
+        assert entries == []
+        assert status["reason"] == "incomplete_entry_discovery"
+        assert status["message"].startswith("Entry-point discovery was incomplete")
+        assert "EMAIL" in warnings[0]["message"]
+
+    def test_email_only_instance_produces_map_entries(self):
+        engine = _multichannel_engine(
+            associations={
+                "INBOUND_EMAIL": [
+                    {"ResourceId": EMAIL_ARN, "FlowId": FLOW_ARN_PREFIX + "flow-ivr"}
+                ],
+            }
+        )
+        entries, status, warnings = engine._compute_journey_map([_instance()])
+
+        assert status is None
+        assert warnings == []
+        assert len(entries) == 1
+        entry = entries[0]
+        assert entry["channel"] == "EMAIL"
+        assert entry["entry_type"] == "EMAIL_ADDRESS"
+        assert entry["entry_identifier"] == "support@example.com"
+        assert entry["entry_label"] == "support@example.com · Email"
+        assert entry["phone_number"] == ""
+        assert entry["flow_id"] == "flow-ivr"
+        assert "Welcome to Acme" in entry["diagram_html"]
+
+    @pytest.mark.parametrize("error_type", [PermissionError, RuntimeError])
+    @pytest.mark.parametrize("operation", ["ListPhoneNumbersV2", "ListFlowAssociations"])
+    def test_voice_lookup_failure_still_renders_sms_and_email_entries(self, operation, error_type):
+        phone_error = error_type("lookup failed") if operation == "ListPhoneNumbersV2" else None
+        association_error = (
+            error_type("lookup failed") if operation == "ListFlowAssociations" else None
+        )
+        sms_arn = "arn:aws:connect:us-east-1:111:phone-number/18885550202"
+        engine = _multichannel_engine(
+            list_numbers={"ListPhoneNumbersSummaryList": [_phone("+18005551212")]},
+            phone_error=phone_error,
+            voice_association_error=association_error,
+            associations={
+                "SMS_PHONE_NUMBER": [
+                    {"ResourceId": sms_arn, "FlowId": FLOW_ARN_PREFIX + "flow-sales"}
+                ],
+                "INBOUND_EMAIL": [
+                    {"ResourceId": EMAIL_ARN, "FlowId": FLOW_ARN_PREFIX + "flow-ivr"}
+                ],
+            },
+        )
+        entries, status, warnings = engine._compute_journey_map([_instance()])
+
+        assert status is None
+        assert len(warnings) == 1
+        assert warnings[0]["instance_id"] == "iid-1"
+        assert "Voice entries may be missing" in warnings[0]["message"]
+        assert operation in warnings[0]["message"]
+        assert ("denied" in warnings[0]["message"]) == (error_type is PermissionError)
+        assert [(e["channel"], e["entry_type"], e["flow_id"]) for e in entries] == [
+            ("CHAT", "SMS", "flow-sales"),
+            ("EMAIL", "EMAIL_ADDRESS", "flow-ivr"),
+        ]
+        assert entries[0]["entry_identifier"] == "sms:18885550202"
+        assert "Sales line." in entries[0]["diagram_html"]
+        assert entries[1]["entry_identifier"] == "support@example.com"
+
+    @pytest.mark.parametrize("cache_discovery", [False, True])
+    @pytest.mark.parametrize("phone_error", [None, PermissionError("lookup failed")])
+    def test_email_association_to_missing_flow_is_not_reported_as_no_entry_points(
+        self, cache_discovery, phone_error
+    ):
+        engine = _multichannel_engine(
+            associations={
+                "INBOUND_EMAIL": [
+                    {"ResourceId": EMAIL_ARN, "FlowId": FLOW_ARN_PREFIX + "flow-missing"}
+                ],
+            },
+            phone_error=phone_error,
+        )
+        instance = _instance()
+        if cache_discovery:
+            engine._compute_journey_findings([instance])
+        entries, status, warnings = engine._compute_journey_map([instance])
+
+        assert entries == []
+        assert status is not None
+        assert status["reason"] == "no_renderable_flows"
+        assert "incomplete on" in warnings[0]["message"]
+        assert "EMAIL" in warnings[0]["message"]
+        assert ("Voice entries may be missing" in warnings[0]["message"]) == (
+            phone_error is not None
+        )
+
+    def test_unreadable_flow_inventory_is_not_an_empty_instance(self):
+        engine = _multichannel_engine(associations={})
+        instance = _instance()
+        instance.contact_flows = []
+        instance.contact_flow_inventory_incomplete = True
+
+        findings = engine._compute_journey_findings([instance])
+        entries, status, warnings = engine._compute_journey_map([instance])
+
+        assert findings
+        assert {finding.status for finding in findings} == {CheckStatus.SKIPPED}
+        assert entries == []
+        assert status["reason"] == "incomplete_flow_inventory"
+        assert "could not be read completely" in warnings[0]["message"]
 
 
 # ---------------------------------------------------------------------------

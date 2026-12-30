@@ -80,8 +80,10 @@ bundle, fonts, report-data JSON, and Journey Map into one offline file. It inclu
 - methodology sections for why the control exists, evidence source, proof
   limitations, developer/admin meaning, and verification criteria;
 - the Customer Journey Map, covering entry points on every channel, when flow
-  analysis is enabled. An instance appears only if it has at least one claimed
-  phone number and its phone-number and voice flow-association lookups succeed.
+  analysis is enabled. Each discovered entry point that targets a readable
+  contact flow appears, including on instances with no claimed phone number or
+  where the phone-number or voice flow-association lookup fails. A failed
+  lookup adds a notice for the affected instance.
 
 The JSON and CSV export actions remain explicitly labeled as full-assessment,
 all-instance exports. Print and PDF output follow the selected report scope.
@@ -140,7 +142,8 @@ JSON is the complete machine-readable result. Top-level fields are:
 | `instances` | Assessed Amazon Connect Customer instance metadata. |
 | `findings` | Canonical control outcomes. |
 | `journey_map_entries` | Entry-point and flow diagram data for the HTML map, one entry per entry point on any channel, with `channel`, `entry_type`, `entry_identifier`, and `entry_label`. Identifiers are not masked: phone, SMS, and WhatsApp numbers and email addresses appear in full. `phone_number` is empty for non-phone entries, and phone entries also carry type, country code, and description. |
-| `journey_map_status` | Object with `reason` (slug), `message`, and `hint` explaining why the Journey Map is empty; `null` when entries exist or the map was not computed. |
+| `journey_map_status` | Object with `reason` (slug), `message`, and `hint` explaining why the Journey Map is empty; `null` when entries exist or the map was not computed. The `incomplete_entry_discovery` reason indicates that an empty map cannot establish whether entry points exist. |
+| `journey_map_warnings` | Per-instance notices when channel entry discovery or contact flow inventory is incomplete. Each record has an `instance_id` and a `message`. Warnings can accompany a populated map. |
 | `metadata` | Tool version and execution metadata. |
 | `execution_errors` | Errors retained while the assessment continued. |
 

@@ -98,6 +98,7 @@ class ParallelAssessmentEngine(AssessmentEngine):
         """
         self._start_time = time.time()
         self._execution_errors.clear()
+        self._journey_entry_points.clear()
         with self._stats_lock:
             self._execution_stats = dict.fromkeys(self._execution_stats, 0)
             self._execution_stats["fastest_check"] = float("inf")
@@ -383,7 +384,9 @@ class ParallelAssessmentEngine(AssessmentEngine):
         # skip_flow_analysis config knob and returns a diagnostic status
         # so the report can explain an empty map instead of silently
         # hiding the section.
-        journey_map_entries, journey_map_status = self._compute_journey_map(instances)
+        journey_map_entries, journey_map_status, journey_map_warnings = self._compute_journey_map(
+            instances
+        )
 
         return AssessmentResult(
             assessment_id=assessment_id,
@@ -397,6 +400,7 @@ class ParallelAssessmentEngine(AssessmentEngine):
             execution_errors=self._execution_errors.copy(),
             journey_map_entries=journey_map_entries,
             journey_map_status=journey_map_status,
+            journey_map_warnings=journey_map_warnings,
         )
 
     def _extract_account_from_instances(self, instances: List[ConnectInstance]) -> str:

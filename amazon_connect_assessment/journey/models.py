@@ -239,6 +239,7 @@ class JourneyMapResult:
     # association/phone-number lookups). Reachability, and so every tier
     # label, is unreliable for these channels.
     discovery_incomplete_channels: List[str] = field(default_factory=list)
+    has_unavailable_entry_targets: bool = False
 
     def mark_incomplete(self, limitation: str) -> None:
         """Record an instance-wide gap: every channel becomes incomplete."""
