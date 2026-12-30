@@ -237,8 +237,10 @@ The [editable Draw.io source](docs/architecture.drawio) is included.
   enabling it.
 - **Reports contain configuration detail.** Findings can include flow names,
   queue and routing configuration, and Connect user IDs for users without a
-  security profile. The Customer Journey Map lists claimed phone numbers in
-  full. Treat generated reports as sensitive and store them accordingly.
+  security profile. The Customer Journey Map includes every entry point
+  unmasked in the HTML and JSON reports: claimed phone, SMS, and WhatsApp
+  numbers and inbound email addresses. Treat generated reports as sensitive
+  and store them accordingly.
 
 See the [Threat Model](docs/threat-model.md) for trust boundaries, residual
 risks, and hardening recommendations.
