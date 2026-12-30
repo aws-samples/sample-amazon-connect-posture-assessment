@@ -7,6 +7,7 @@ must never be rendered as "you have headroom".
 """
 
 from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock
 
 import pytest
 from botocore.exceptions import ClientError
@@ -29,6 +30,7 @@ from amazon_connect_assessment.checks.capacity_checks import (
 )
 from amazon_connect_assessment.checks.registry import CheckRegistry
 from amazon_connect_assessment.models import CheckStatus, Severity
+from amazon_connect_assessment.network_resilience import NetworkResilienceError
 
 ACCESS_DENIED = ClientError(
     {"Error": {"Code": "AccessDeniedException", "Message": "denied"}}, "ListServiceQuotas"
@@ -178,17 +180,16 @@ class TestQuotaLookup:
         with pytest.raises(QuotaLookupDenied):
             get_connect_quotas(mock_aws_client_factory)
 
-    def test_applied_denial_alone_still_returns_the_defaults_table(self, mock_aws_client_factory):
-        # Only the applied listing is denied. The defaults still supply every
-        # ceiling, so the table is usable — the sole casualty is an unseen
-        # per-instance increase, which makes the comparison conservative rather
-        # than a silent miss.
+    def test_applied_denial_does_not_assume_the_defaults_are_in_force(
+        self, mock_aws_client_factory
+    ):
         api = _Api(
             list_aws_default_service_quotas={"Quotas": DEFAULT_QUOTAS},
             list_service_quotas=ACCESS_DENIED,
         )
         _wire(mock_aws_client_factory, api)
-        assert get_connect_quotas(mock_aws_client_factory)["Queues per instance"] == 250.0
+        with pytest.raises(QuotaLookupDenied, match="servicequotas:ListServiceQuotas"):
+            get_connect_quotas(mock_aws_client_factory)
 
     def test_defaults_denial_alone_raises(self, mock_aws_client_factory):
         # The dangerous asymmetry: defaults denied but applied allowed. An
@@ -200,7 +201,7 @@ class TestQuotaLookup:
             list_service_quotas={"Quotas": []},
         )
         _wire(mock_aws_client_factory, api)
-        with pytest.raises(QuotaLookupDenied):
+        with pytest.raises(QuotaLookupDenied, match="servicequotas:ListAWSDefaultServiceQuotas"):
             get_connect_quotas(mock_aws_client_factory)
 
     def test_table_is_cached_across_checks(self, mock_aws_client_factory):
@@ -210,6 +211,20 @@ class TestQuotaLookup:
         get_connect_quotas(mock_aws_client_factory)
         # Two operations on the first call, nothing on the second.
         assert len(api.calls) == 2
+
+    def test_factory_in_same_region_does_not_reuse_another_accounts_quota(self):
+        first = Mock(region="us-east-1")
+        second = Mock(region=first.region)
+        _wire(
+            first,
+            _Api(
+                **_quota_responses(applied=[{"QuotaName": "Users per instance", "Value": 2000.0}])
+            ),
+        )
+        _wire(second, _Api(**_quota_responses()))
+
+        assert get_connect_quotas(first)["Users per instance"] == 2000.0
+        assert get_connect_quotas(second)["Users per instance"] == 500.0
 
     # --- Instance scoping. A Connect quota can be raised for one instance, so
     # the region's table is a set of candidate values, not an answer. Reducing
@@ -427,6 +442,57 @@ class TestConfigurationQuotaUtilization:
         finding = self._run(check_context, api)
         assert finding.status is CheckStatus.PASS
         assert finding.evidence["measured"]["users"]["utilization_pct"] == 2.0
+        assert finding.evidence["measured"]["flows"]["quota_name"] == "Flows per instance"
+
+    @pytest.mark.parametrize("quota_name", ["Flows per instance", "Contact flows per instance"])
+    def test_flow_quota_names_both_detect_high_utilization(self, check_context, quota_name):
+        _populate(check_context.instance, flows=90)
+        api = _Api(
+            **_quota_responses(defaults=[{"QuotaName": quota_name, "Value": 100.0}]),
+            list_users=_users(10),
+            list_phone_numbers_v2={"ListPhoneNumbersSummaryList": []},
+        )
+
+        finding = self._run(check_context, api)
+
+        assert finding.status is CheckStatus.FAIL
+        flow = finding.evidence["measured"]["flows"]
+        assert flow["quota_name"] == quota_name
+        assert flow["utilization_pct"] == 90.0
+
+    @pytest.mark.parametrize(
+        ("default_name", "applied_name"),
+        [
+            ("Flows per instance", "Contact flows per instance"),
+            ("Contact flows per instance", "Flows per instance"),
+        ],
+    )
+    def test_flow_quota_keeps_instance_override_across_names(
+        self, check_context, default_name, applied_name
+    ):
+        _populate(check_context.instance, flows=90)
+        api = _Api(
+            **_quota_responses(
+                defaults=[{"QuotaName": default_name, "QuotaCode": "L-FLOWS", "Value": 100.0}],
+                applied=[
+                    {
+                        "QuotaName": applied_name,
+                        "QuotaCode": "L-FLOWS",
+                        "Value": 200.0,
+                        "QuotaContext": {"ContextId": check_context.instance.instance_arn},
+                    }
+                ],
+            ),
+            list_users=_users(10),
+            list_phone_numbers_v2={"ListPhoneNumbersSummaryList": []},
+        )
+
+        finding = self._run(check_context, api)
+
+        assert finding.status is CheckStatus.PASS
+        flow = finding.evidence["measured"]["flows"]
+        assert flow["quota_value"] == 200.0
+        assert flow["utilization_pct"] == 45.0
 
     def test_fails_when_a_quota_is_nearly_consumed(self, check_context):
         _populate(check_context.instance, queues=210)  # 210 / 250 = 84%
@@ -476,6 +542,27 @@ class TestConfigurationQuotaUtilization:
         assert "phone_numbers" in finding.evidence["unmeasured_resources"]
         assert "queues" in finding.evidence["measured"]
 
+    @pytest.mark.parametrize("operation", ["list_users", "list_phone_numbers_v2"])
+    def test_unexpected_count_failure_is_reported(self, check_context, operation, caplog):
+        _populate(check_context.instance)
+        client_error = ClientError(
+            {"Error": {"Code": "InternalServiceException", "Message": "count failed"}},
+            operation,
+        )
+        responses = {
+            "list_users": _users(10),
+            "list_phone_numbers_v2": {"ListPhoneNumbersSummaryList": []},
+        }
+        responses[operation] = NetworkResilienceError("count request failed", client_error)
+        _wire(check_context.aws_client_factory, _Api(**_quota_responses(), **responses))
+        check = ConfigurationQuotaUtilizationCheck()
+
+        finding = check.safe_execute(check_context)
+
+        assert finding.status is CheckStatus.ERROR
+        assert finding.evidence["error_code"] == "InternalServiceException"
+        assert f"Check {check.check_id} failed with error: count request failed" in caplog.text
+
     def test_phone_count_unmeasured_when_traffic_distribution_group_present(self, check_context):
         # ListPhoneNumbersV2 against an instance ARN omits numbers claimed to a
         # traffic distribution group, so on an ACGR instance the count is a lower
@@ -500,10 +587,7 @@ class TestConfigurationQuotaUtilization:
         )
         assert "queues" in finding.evidence["measured"]
 
-    def test_denied_tdg_listing_keeps_the_instance_phone_count(self, check_context):
-        # A denied or unavailable TDG listing cannot confirm ACGR is in use, so
-        # the instance-scoped count is kept rather than discarded on every
-        # ordinary (no-TDG) instance that lacks the listing permission.
+    def test_denied_tdg_listing_leaves_phone_count_unmeasured(self, check_context):
         _populate(check_context.instance)
         api = _Api(
             **{
@@ -514,8 +598,43 @@ class TestConfigurationQuotaUtilization:
             list_phone_numbers_v2={"ListPhoneNumbersSummaryList": [{}] * 5},
         )
         finding = self._run(check_context, api)
-        assert "phone_numbers" in finding.evidence["measured"]
-        assert finding.evidence["measured"]["phone_numbers"]["count"] == 5
+        assert "phone_numbers" not in finding.evidence["measured"]
+        assert "phone_numbers" in finding.evidence["unmeasured_resources"]
+        assert "could not be verified" in finding.evidence["unmeasured_reasons"]["phone_numbers"]
+        assert "queues" in finding.evidence["measured"]
+
+    def test_detects_traffic_distribution_group_after_first_page(self, check_context):
+        _populate(check_context.instance)
+        api = _Api(
+            **{
+                **_quota_responses(),
+                "list_traffic_distribution_groups": [
+                    {"NextToken": "page-2"},
+                    {"TrafficDistributionGroupSummaryList": [{"Id": "tdg-1"}]},
+                ],
+            },
+            list_users=_users(10),
+            list_phone_numbers_v2={"ListPhoneNumbersSummaryList": [{}] * 5},
+        )
+
+        finding = self._run(check_context, api)
+
+        assert "phone_numbers" not in finding.evidence["measured"]
+        assert "instance participates in" in finding.evidence["unmeasured_reasons"]["phone_numbers"]
+
+    def test_incomplete_queue_inventory_does_not_reuse_stale_count(self, check_context):
+        _populate(check_context.instance, queues=210)
+        check_context.instance.queue_inventory_incomplete = True
+        api = _Api(
+            **_quota_responses(),
+            list_users=_users(10),
+            list_phone_numbers_v2={"ListPhoneNumbersSummaryList": []},
+        )
+
+        finding = self._run(check_context, api)
+
+        assert "queues" not in finding.evidence["measured"]
+        assert finding.evidence["unmeasured_reasons"]["queues"] == "collection_incomplete"
 
     def test_skips_when_quota_reads_denied(self, check_context):
         _populate(check_context.instance)
@@ -537,12 +656,18 @@ class TestConfigurationQuotaUtilization:
     def test_unpublished_quota_is_recorded_not_assumed(self, check_context):
         _populate(check_context.instance)
         api = _Api(
-            **_quota_responses(defaults=[{"QuotaName": "Users per instance", "Value": 500.0}]),
+            **_quota_responses(
+                defaults=[
+                    {"QuotaName": "Users per instance", "Value": 500.0},
+                    {"QuotaName": "Queues per routing profile per instance", "Value": 50.0},
+                ]
+            ),
             list_users=_users(10),
             list_phone_numbers_v2={"ListPhoneNumbersSummaryList": []},
         )
         finding = self._run(check_context, api)
         assert "queues" in finding.evidence["quotas_without_published_limit"]
+        assert "queues" not in finding.evidence["measured"]
 
     # --- user quota: counted from the API, not from instance.users -----------
 

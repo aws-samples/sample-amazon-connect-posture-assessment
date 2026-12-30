@@ -45,18 +45,14 @@ from urllib.parse import unquote
 
 from ..models import (
     CheckStatus,
-    ContactFlow,
-    ContactFlowGraph,
     Pillar,
     Remediation,
     RemediationReference,
     RemediationStep,
     Severity,
 )
-from ..parsers import ContactFlowParser
 from .base import BaseCheck, CheckContext, _error_code
-
-_PARSER = ContactFlowParser()
+from .flow_content import FlowParseCoverage, static_lambda_reference
 
 _SENSITIVE_SERVICE_PREFIXES = (
     "iam:",
@@ -136,15 +132,6 @@ def _is_risky_action(action: str) -> bool:
         if name == "*" or name.startswith("*"):
             return True
     return any(normalized.startswith(prefix) for prefix in _SENSITIVE_SERVICE_PREFIXES)
-
-
-def _parse_flow(flow: ContactFlow) -> Optional[ContactFlowGraph]:
-    if not flow.content or not isinstance(flow.content, dict):
-        return None
-    try:
-        return _PARSER.parse(flow.content)
-    except Exception:
-        return None
 
 
 def _role_name_from_arn(arn: str) -> Optional[str]:
@@ -229,26 +216,38 @@ class ExcessiveAgencyCheck(BaseCheck):
         evaluated: list[dict[str, Any]] = []
         source_failures: list[dict[str, Any]] = []
 
-        lambda_arns = set()
+        lambda_references: set[str] = set()
+        unresolved_call_sites: list[dict[str, str]] = []
+        coverage = FlowParseCoverage()
         for flow in instance.contact_flows:
-            graph = _parse_flow(flow)
+            graph = coverage.parse(flow)
             if not graph:
                 continue
             for action in graph.actions.values():
-                if action.action_type == "InvokeLambdaFunction":
-                    arn = action.parameters.get("FunctionArn")
-                    if arn:
-                        lambda_arns.add(arn)
+                if action.action_type != "InvokeLambdaFunction":
+                    continue
+                reference = static_lambda_reference(action.parameters)
+                if reference is None:
+                    unresolved_call_sites.append(
+                        {"flow": flow.name, "flow_id": flow.id, "action_id": action.action_id}
+                    )
+                else:
+                    lambda_references.add(reference)
 
         base_evidence: dict[str, Any] = {
-            "lambda_count": len(lambda_arns),
+            **coverage.evidence(),
+            "lambda_count": len(lambda_references),
+            "unresolved_call_sites": unresolved_call_sites,
             "inspection_scope": (
                 "Inline and attached managed identity-policy documents on Lambda "
                 "execution roles referenced by parsed contact flows."
             ),
             "limitations": list(_IDENTITY_POLICY_LIMITATIONS),
         }
-        if not lambda_arns:
+        if not lambda_references and not unresolved_call_sites:
+            if coverage.unanalyzed_flows:
+                base_evidence["inspection_complete"] = False
+                return coverage.skipped_finding(self, context, base_evidence)
             return self.create_finding(
                 status=CheckStatus.PASS,
                 resource_id=instance.instance_id,
@@ -257,7 +256,7 @@ class ExcessiveAgencyCheck(BaseCheck):
                 evidence=base_evidence,
             )
 
-        for function_arn in sorted(lambda_arns):
+        for function_arn in sorted(lambda_references):
             try:
                 function_response = factory.get_lambda_function_resilient(function_arn)
                 role_arn = function_response.get("Configuration", {}).get("Role", "")
@@ -395,10 +394,19 @@ class ExcessiveAgencyCheck(BaseCheck):
                         )
                     )
 
+        unresolved_message = (
+            f"Lambda function targets could not be resolved for {len(unresolved_call_sites)} "
+            "call site(s)."
+        )
+        coverage_note = (
+            f" {unresolved_message}" if unresolved_call_sites else ""
+        ) + coverage.note()
         evidence = {
             **base_evidence,
             "evaluated_identity_policies": evaluated,
-            "inspection_complete": not source_failures,
+            "inspection_complete": not (
+                source_failures or unresolved_call_sites or coverage.unanalyzed_flows
+            ),
             "policy_source_failures": source_failures,
         }
 
@@ -411,6 +419,7 @@ class ExcessiveAgencyCheck(BaseCheck):
                 description=(
                     f"{len(flagged)} selected high-risk Allow action(s) were found in "
                     "Lambda role identity-policy documents referenced by contact flows."
+                    f"{coverage_note}"
                 ),
                 evidence=evidence,
                 structured_remediation=Remediation(
@@ -456,9 +465,22 @@ class ExcessiveAgencyCheck(BaseCheck):
                 description=(
                     f"{reason} before all referenced Lambda role identity-policy documents "
                     "could be inspected, so a clean result cannot be reported."
+                    f"{coverage_note}"
                 ),
                 evidence=evidence,
             )
+
+        if unresolved_call_sites:
+            return self.create_finding(
+                status=CheckStatus.SKIPPED,
+                resource_id=instance.instance_id,
+                resource_type="LambdaFunction",
+                description=f"Skipped: {unresolved_message}{coverage.note()}",
+                evidence=evidence,
+            )
+
+        if coverage.unanalyzed_flows:
+            return coverage.skipped_finding(self, context, evidence)
 
         return self.create_finding(
             status=CheckStatus.PASS,

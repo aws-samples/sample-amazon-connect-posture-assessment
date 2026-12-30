@@ -3,6 +3,9 @@ Tests for contact-flow behavior, performance, and ops excellence checks
 (Tasks 11, 12, 13 / Requirements 3-6, 17-18, 33).
 """
 
+import pytest
+from botocore.exceptions import ClientError
+
 from amazon_connect_assessment.aws_client_factory import AWSClientFactory
 from amazon_connect_assessment.checks.contact_flow_behavior_checks import (
     AuthenticationPatternCheck,
@@ -11,6 +14,7 @@ from amazon_connect_assessment.checks.contact_flow_behavior_checks import (
     register_contact_flow_behavior_checks,
 )
 from amazon_connect_assessment.checks.operational_excellence_checks import (
+    AutoResolveTasksCheck,
     ContactFlowLoggingCheck,
     register_operational_excellence_checks,
 )
@@ -657,6 +661,40 @@ class TestContactFlowLoggingCheck:
         }
         finding = ContactFlowLoggingCheck().execute(make_check_context())
         assert finding.status == CheckStatus.PASS
+
+
+@pytest.mark.parametrize(
+    ("attribute", "expected_status", "expected_value"),
+    [
+        ({"Value": "true"}, CheckStatus.PASS, True),
+        ({"Value": "false"}, CheckStatus.PASS, False),
+        ({}, CheckStatus.SKIPPED, None),
+        ({"Value": "unknown"}, CheckStatus.SKIPPED, None),
+    ],
+)
+def test_best_available_voice_reports_observed_attribute(
+    make_check_context, mock_aws_client_factory, attribute, expected_status, expected_value
+):
+    mock_aws_client_factory.call_api_with_resilience.return_value = {"Attribute": attribute}
+
+    finding = AutoResolveTasksCheck().safe_execute(make_check_context())
+
+    assert finding.status == expected_status
+    assert finding.evidence.get("auto_resolve_best_voices_enabled") is expected_value
+
+
+def test_denied_best_available_voice_attribute_is_skipped(
+    make_check_context, mock_aws_client_factory
+):
+    _wire(mock_aws_client_factory)
+    mock_aws_client_factory.call_api_with_resilience.side_effect = ClientError(
+        {"Error": {"Code": "AccessDeniedException"}}, "DescribeInstanceAttribute"
+    )
+
+    finding = AutoResolveTasksCheck().safe_execute(make_check_context())
+
+    assert finding.status == CheckStatus.SKIPPED
+    assert "auto_resolve_best_voices_enabled" not in finding.evidence
 
 
 # --- Registration ---

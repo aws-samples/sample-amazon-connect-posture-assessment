@@ -33,10 +33,26 @@ The posture score counts only `control` records with `pass` or `fail`. Its
 numerator is passed controls. Its denominator is passed plus failed controls.
 Skipped controls, errors, Not Applicable records, manual reviews, and
 informational records do not enter the denominator.
+The agent occupancy and after-contact-work guidance records use
+`informational` disposition and `skipped` status. Their evidence gives the
+historical metric and the review guidance.
 
 When contact flow inventory collection fails, flow-dependent controls report
 `skipped`. Other controls can still report outcomes supported by the evidence
 they collected. The JSON report retains the analyzer error in `execution_errors`.
+The flow checks listed under the [check catalog evidence contract](check-catalog.md#canonical-identity-and-evidence-contract)
+report `flows_discovered`, `flows_analyzed`, `flows_unanalyzed`, and
+`analysis_complete` in finding evidence. Each entry in `unanalyzed_flows`
+includes a flow name, ID, and reason. A failure supported by a readable flow
+can have `analysis_complete: false` when other flows were unreadable.
+Excessive Agency reports `unresolved_call_sites` with the flow name, flow ID,
+and action ID. `inspection_complete` is false if flow content, a Lambda target,
+or a policy source could not be examined.
+The external transfer review reports normalized JSONPath strings in
+`dynamic_transfers` and the flow and action identifiers for unreadable
+destinations in `unresolved_transfers`. The `validation_assessed` field is
+false because allowlist and validation checks require review of the reachable
+routes.
 When the check runner catches an unhandled AWS service error, the finding's
 `evidence.error_code` contains the AWS error code if the response provides one.
 

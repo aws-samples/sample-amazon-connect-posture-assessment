@@ -27,6 +27,7 @@ import threading
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
+from weakref import WeakKeyDictionary
 
 from ..models import (
     CheckStatus,
@@ -37,6 +38,7 @@ from ..models import (
     Severity,
 )
 from .base import BaseCheck, CheckContext
+from .security_deep_checks import _paginate_connect
 
 # Amazon Connect's Service Quotas service code.
 _QUOTA_SERVICE_CODE = "connect"
@@ -97,7 +99,11 @@ class QuotaLookupUnavailable(Exception):
 
 
 class QuotaLookupDenied(QuotaLookupUnavailable):
-    """Raised when every Service Quotas read is denied, so checks can SKIP."""
+    """Raised when a required Service Quotas read is denied."""
+
+    def __init__(self, permission: str):
+        super().__init__(f"Access denied for {permission}")
+        self.permission = permission
 
 
 class QuotaLookupIncomplete(QuotaLookupUnavailable):
@@ -136,20 +142,29 @@ class _QuotaSubject:
 
     key: str
     label: str
-    keywords: Tuple[str, ...]
+    quota_name: str
 
 
-# Matched on quota *name* rather than quota code because the codes are opaque
-# (``L-...``) and are not documented per resource, while the names are stable,
-# human-readable, and worth showing in evidence so a reader can verify which
-# quota a percentage was computed against.
+_FLOW_QUOTA_NAME = "Flows per instance"
+
+
+def _quota_name_key(name: str) -> str:
+    # AWS's Connect guide and General Reference use different names for L-22922690.
+    key = name.casefold()
+    if key == "contact flows per instance":
+        return _FLOW_QUOTA_NAME.casefold()
+    return key
+
+
+# Match exact quota names so a related quota (such as queues per routing
+# profile) cannot be used as the ceiling for the instance-wide resource count.
 _CONFIG_SUBJECTS: Tuple[_QuotaSubject, ...] = (
-    _QuotaSubject("users", "Users", ("users", "per instance")),
-    _QuotaSubject("queues", "Queues", ("queues", "per instance")),
-    _QuotaSubject("routing_profiles", "Routing profiles", ("routing profiles", "per instance")),
-    _QuotaSubject("security_profiles", "Security profiles", ("security profiles", "per instance")),
-    _QuotaSubject("flows", "Flows", ("flows", "per instance")),
-    _QuotaSubject("phone_numbers", "Phone numbers", ("phone numbers", "per instance")),
+    _QuotaSubject("users", "Users", "Users per instance"),
+    _QuotaSubject("queues", "Standard queues", "Queues per instance"),
+    _QuotaSubject("routing_profiles", "Routing profiles", "Routing profiles per instance"),
+    _QuotaSubject("security_profiles", "Security profiles", "Security profiles per instance"),
+    _QuotaSubject("flows", "Contact flows", _FLOW_QUOTA_NAME),
+    _QuotaSubject("phone_numbers", "Phone numbers", "Phone numbers per instance"),
 )
 
 _CONCURRENT_CALLS_KEYWORDS: Tuple[str, ...] = ("concurrent", "calls", "per instance")
@@ -189,27 +204,24 @@ class _QuotaRecord:
 
 
 # ---------------------------------------------------------------------------
-# Quota lookup, cached per region
+# Quota lookup, cached per AWS client factory
 #
 # Every check in this module needs the same quota table, and the checks run in
 # parallel, so the table is fetched once and shared. Without the cache a
 # three-check run makes the same paginated Service Quotas calls three times.
 #
-# The table is keyed by region and resolved per instance, rather than cached
-# already-resolved: the listing is regional, but the value that applies is not.
+# Applied quotas belong to the AWS account and region of the factory. Cache
+# the unresolved table so each instance still gets its own applied values.
 # ---------------------------------------------------------------------------
-_QUOTA_CACHE: Dict[str, Dict[str, _QuotaRecord]] = {}
-# One lock per region rather than one lock for the cache, so a fetch for one
-# region does not park the checks assessing another behind unrelated network
-# I/O. ``_QUOTA_LOCK_GUARD`` only covers handing out the per-region lock.
-_QUOTA_LOCKS: Dict[str, threading.Lock] = {}
+_QUOTA_CACHE: WeakKeyDictionary[Any, Dict[str, _QuotaRecord]] = WeakKeyDictionary()
+_QUOTA_LOCKS: WeakKeyDictionary[Any, threading.Lock] = WeakKeyDictionary()
 _QUOTA_LOCK_GUARD = threading.Lock()
 
 
-def _quota_lock(region: str) -> threading.Lock:
-    """Return the lock guarding one region's entry in the quota cache."""
+def _quota_lock(factory: Any) -> threading.Lock:
+    """Return the lock for the given factory's quota lookup."""
     with _QUOTA_LOCK_GUARD:
-        return _QUOTA_LOCKS.setdefault(region, threading.Lock())
+        return _QUOTA_LOCKS.setdefault(factory, threading.Lock())
 
 
 def _list_quotas(factory: Any, operation: str, **extra: Any) -> List[Dict[str, Any]]:
@@ -259,7 +271,7 @@ def _context_id(quota: Dict[str, Any]) -> Optional[str]:
 
 def _build_quota_table(factory: Any) -> Dict[str, _QuotaRecord]:
     """
-    Read the region's Connect quotas into ``{quota name: record}``.
+    Read the region's Connect quotas keyed by normalized quota name.
 
     Both listings are made because an applied quota only exists once a customer
     has requested an increase — reading applied quotas alone returns an empty
@@ -270,50 +282,31 @@ def _build_quota_table(factory: Any) -> Dict[str, _QuotaRecord]:
     the response carries account-level values only.
 
     Raises:
-        QuotaLookupDenied: if the defaults read is denied, so the caller can
-            emit a SKIPPED finding naming the missing permission rather than a
-            misleading conclusion. The defaults listing is the backbone of the
-            table — it is the only source of a ceiling for an instance still on
-            AWS defaults, which is the population most likely to be near a limit.
-            Losing it leaves that instance with no published quota, which the
-            checks would report as NOT_APPLICABLE ("no quota published") — the
-            silent opposite of the coverage this module exists to provide. A
-            denial of the applied listing alone is not raised: the defaults still
-            give every ceiling, and the only casualty is an unseen per-instance
-            increase, which makes the comparison conservative (a possible false
-            warning) rather than a silent miss.
+        QuotaLookupDenied: if either read is denied. A missing listing leaves
+            either the published defaults or the applied overrides unknown.
     """
     defaults: List[Dict[str, Any]] = []
     applied: List[Dict[str, Any]] = []
-    defaults_denied = False
-
-    for operation, sink, extra in (
-        ("list_aws_default_service_quotas", defaults, {}),
-        ("list_service_quotas", applied, {"QuotaAppliedAtLevel": "ALL"}),
+    for operation, permission, sink, extra in (
+        ("list_service_quotas", "ListServiceQuotas", applied, {"QuotaAppliedAtLevel": "ALL"}),
+        ("list_aws_default_service_quotas", "ListAWSDefaultServiceQuotas", defaults, {}),
     ):
         try:
             sink.extend(_list_quotas(factory, operation, **extra))
-        except QuotaLookupIncomplete:
-            raise
         except Exception as exc:
             if factory.is_access_denied(exc):
-                if sink is defaults:
-                    defaults_denied = True
-                continue
+                raise QuotaLookupDenied(f"servicequotas:{permission}") from exc
             raise
 
-    if defaults_denied:
-        raise QuotaLookupDenied("Service Quotas defaults read denied")
-
-    # Indexed by name, which is what the keyword matcher works on, while the
-    # code is carried through so a record can be tied back to the quota AWS
-    # published it under.
+    # Merge default and applied records for documented aliases while retaining
+    # the original AWS name for the report.
     table: Dict[str, _QuotaRecord] = {}
     for quota in defaults:
         name, value = quota.get("QuotaName"), quota.get("Value")
         if name and isinstance(value, (int, float)):
-            table[str(name)] = _QuotaRecord(
-                name=str(name),
+            name = str(name)
+            table[_quota_name_key(name)] = _QuotaRecord(
+                name=name,
                 code=str(quota.get("QuotaCode") or ""),
                 default_value=float(value),
             )
@@ -323,14 +316,15 @@ def _build_quota_table(factory: Any) -> Dict[str, _QuotaRecord]:
         if not name or not isinstance(value, (int, float)):
             continue
         name = str(name)
-        record = table.get(name) or _QuotaRecord(name=name, code=str(quota.get("QuotaCode") or ""))
+        key = _quota_name_key(name)
+        record = table.get(key) or _QuotaRecord(name=name, code=str(quota.get("QuotaCode") or ""))
         context_id = _context_id(quota)
         if context_id:
-            table[name] = replace(
+            table[key] = replace(
                 record, resource_values=record.resource_values + ((context_id, float(value)),)
             )
         else:
-            table[name] = replace(record, account_value=float(value))
+            table[key] = replace(record, account_value=float(value))
 
     return table
 
@@ -345,23 +339,22 @@ def get_connect_quotas(factory: Any, context_ids: Tuple[str, ...] = ()) -> Dict[
     specific instance.
 
     Raises:
-        QuotaLookupDenied: both Service Quotas reads were denied.
+        QuotaLookupDenied: a required Service Quotas read was denied.
         QuotaLookupIncomplete: a listing was truncated by the page bound.
     """
-    region = getattr(factory, "region", "default")
-    table = _QUOTA_CACHE.get(region)
-    if table is None:
-        with _quota_lock(region):
-            table = _QUOTA_CACHE.get(region)
-            if table is None:
-                table = _build_quota_table(factory)
-                _QUOTA_CACHE[region] = table
+    with _quota_lock(factory):
+        with _QUOTA_LOCK_GUARD:
+            table = _QUOTA_CACHE.get(factory)
+        if table is None:
+            table = _build_quota_table(factory)
+            with _QUOTA_LOCK_GUARD:
+                _QUOTA_CACHE[factory] = table
 
     resolved: Dict[str, float] = {}
-    for name, record in table.items():
+    for record in table.values():
         value = record.value_for(context_ids)
         if value is not None:
-            resolved[name] = value
+            resolved[record.name] = value
     return resolved
 
 
@@ -385,7 +378,7 @@ def quota_context_ids(instance: Any) -> Tuple[str, ...]:
 
 
 def reset_quota_cache() -> None:
-    """Clear the per-region quota cache. Exposed for tests."""
+    """Clear the quota cache. Exposed for tests."""
     with _QUOTA_LOCK_GUARD:
         _QUOTA_CACHE.clear()
         _QUOTA_LOCKS.clear()
@@ -630,31 +623,20 @@ def _list_phone_number_count(factory: Any, target_arn: str) -> int:
 
 
 def _instance_has_traffic_distribution_groups(factory: Any, instance_id: str) -> bool:
-    """
-    Return whether any traffic distribution group is created from this instance.
-
-    Used to decide whether the instance-scoped phone-number count is complete.
-    ListPhoneNumbersV2 given an instance ARN returns only the numbers claimed to
-    the instance; numbers claimed to a traffic distribution group come back only
-    when the TDG ARN is passed. So on an ACGR instance the instance-scoped count
-    is a lower bound, and whether a TDG-claimed number counts toward the
-    per-instance ceiling at all is not something the API states — which is why
-    the caller drops the subject as unmeasured rather than summing the TDGs
-    (that would risk inventing a breach as readily as this undercount hides one).
-
-    Presence, not count, is all that is needed, so the first page settles it and
-    no pagination is required. Raises on error so the caller can keep the
-    instance-scoped count when a TDG listing is merely denied or unavailable —
-    the common instance-with-no-TDG case must stay measured.
-    """
-    response = factory.call_api_with_resilience(
-        factory.get_connect_client(),
-        "list_traffic_distribution_groups",
-        "connect",
-        InstanceId=instance_id,
-        MaxResults=10,
+    """Check whether an instance-scoped listing can cover claimed numbers."""
+    client = factory.get_connect_client()
+    groups = _paginate_connect(
+        lambda **page: factory.call_api_with_resilience(
+            client,
+            "list_traffic_distribution_groups",
+            "connect",
+            InstanceId=instance_id,
+            MaxResults=10,
+            **page,
+        ),
+        "TrafficDistributionGroupSummaryList",
     )
-    return bool(response.get("TrafficDistributionGroupSummaryList") or [])
+    return bool(groups)
 
 
 def _list_user_count(factory: Any, instance_id: str) -> int:
@@ -732,14 +714,28 @@ class ConfigurationQuotaUtilizationCheck(BaseCheck):
         """
         instance = context.instance
         factory = context.aws_client_factory
-        candidates = {
-            "queues": len(instance.queues),
-            "routing_profiles": len(instance.routing_profiles),
-            "security_profiles": len(instance.security_profiles),
-            "flows": len(instance.contact_flows),
-        }
-        counts = {key: value for key, value in candidates.items() if value > 0}
-        unmeasured = {key: "collection_empty" for key, value in candidates.items() if value == 0}
+        counts: Dict[str, int] = {}
+        unmeasured: Dict[str, str] = {}
+        for key, resources, incomplete in (
+            ("queues", instance.queues, instance.queue_inventory_incomplete),
+            (
+                "routing_profiles",
+                instance.routing_profiles,
+                instance.routing_profile_inventory_incomplete,
+            ),
+            (
+                "security_profiles",
+                instance.security_profiles,
+                instance.security_profile_inventory_incomplete,
+            ),
+            ("flows", instance.contact_flows, instance.contact_flow_inventory_incomplete),
+        ):
+            if incomplete:
+                unmeasured[key] = "collection_incomplete"
+            elif resources:
+                counts[key] = len(resources)
+            else:
+                unmeasured[key] = "collection_empty"
 
         # Each API-backed subject is counted in its own try block so a denial on
         # one does not discard the other, or the four subjects already measured
@@ -777,12 +773,10 @@ class ConfigurationQuotaUtilizationCheck(BaseCheck):
                         "group, whose claimed numbers an instance-scoped listing omits"
                     )
             except Exception:
-                # A denied or unavailable TDG listing cannot confirm ACGR is in
-                # use. The instance-scoped count is kept rather than discarded:
-                # the common case is an instance with no TDG, where that count is
-                # exact, and dropping it on every such account would strip the
-                # phone-number subject far more widely than the ACGR edge needs.
-                pass
+                del counts["phone_numbers"]
+                unmeasured["phone_numbers"] = (
+                    "count_incomplete: traffic distribution group membership could not be verified"
+                )
 
         return counts, unmeasured
 
@@ -792,8 +786,8 @@ class ConfigurationQuotaUtilizationCheck(BaseCheck):
 
         try:
             quotas = get_connect_quotas(factory, quota_context_ids(instance))
-        except QuotaLookupDenied:
-            return self.skipped_for_access_denied(context, "servicequotas:ListServiceQuotas")
+        except QuotaLookupDenied as error:
+            return self.skipped_for_access_denied(context, error.permission)
         except QuotaLookupIncomplete as error:
             return _skipped_for_truncated_quotas(self, context, error)
 
@@ -801,10 +795,11 @@ class ConfigurationQuotaUtilizationCheck(BaseCheck):
 
         measured: Dict[str, Dict[str, Any]] = {}
         unmatched: List[str] = []
+        quotas_by_name = {_quota_name_key(name): (name, value) for name, value in quotas.items()}
         for subject in _CONFIG_SUBJECTS:
             if subject.key not in counts:
                 continue
-            match = _match_quota(quotas, subject.keywords)
+            match = quotas_by_name.get(_quota_name_key(subject.quota_name))
             if match is None:
                 # Service Quotas does not publish a ceiling for this resource in
                 # this region, or has renamed it. Recorded rather than silently
@@ -952,8 +947,8 @@ class ConcurrentCallsHeadroomCheck(BaseCheck):
 
         try:
             quotas = get_connect_quotas(factory, quota_context_ids(instance))
-        except QuotaLookupDenied:
-            return self.skipped_for_access_denied(context, "servicequotas:ListServiceQuotas")
+        except QuotaLookupDenied as error:
+            return self.skipped_for_access_denied(context, error.permission)
         except QuotaLookupIncomplete as error:
             return _skipped_for_truncated_quotas(self, context, error)
 
@@ -1100,8 +1095,8 @@ class CallVolumeGrowthTrendCheck(BaseCheck):
 
         try:
             quotas = get_connect_quotas(factory, quota_context_ids(instance))
-        except QuotaLookupDenied:
-            return self.skipped_for_access_denied(context, "servicequotas:ListServiceQuotas")
+        except QuotaLookupDenied as error:
+            return self.skipped_for_access_denied(context, error.permission)
         except QuotaLookupIncomplete as error:
             return _skipped_for_truncated_quotas(self, context, error)
 

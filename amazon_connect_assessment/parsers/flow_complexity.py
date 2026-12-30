@@ -9,6 +9,7 @@ AWS compliance score.
 
 from ..models import ContactFlowGraph, FlowStructuralMetrics
 from . import flow_graph
+from .flow_patterns import PHONE_TRANSFER_ACTION_TYPES
 
 # Action types that represent external integration points.
 _INTEGRATION_ACTION_TYPES = {
@@ -16,8 +17,7 @@ _INTEGRATION_ACTION_TYPES = {
     "ConnectToLexBot",
     "ConnectParticipantWithLexBot",
     "ConnectParticipantWithAgenticCX",
-    "TransferContactToPhoneNumber",
-    "TransferToPhoneNumber",
+    *PHONE_TRANSFER_ACTION_TYPES,
     "InvokeFlowModule",
 }
 

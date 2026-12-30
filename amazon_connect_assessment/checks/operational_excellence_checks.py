@@ -176,27 +176,18 @@ class EarlyMediaCheck(BaseCheck):
 
 
 class AutoResolveTasksCheck(BaseCheck):
-    """Report on the AUTO_RESOLVE_BEST_VOICES instance attribute (SSML fallback)."""
+    """Inventory the best available Amazon Polly voice setting."""
 
     def __init__(self):
         super().__init__(
             check_id="ops-auto-resolve-001",
-            # NOTE: the check id retains its historical slug so external
-            # references (dashboards, allowlists) keep working, but the
-            # name/description are corrected. The old name "Auto-Resolve
-            # Best-Effort Tasks" was wrong on two counts: (1) the attribute
-            # queried is `AUTO_RESOLVE_BEST_VOICES`, which is about SSML
-            # <voice> tag locale fallback for text-to-speech, and (2) it
-            # has nothing to do with the Task channel in Amazon Connect.
-            name="SSML Voice Locale Fallback (AUTO_RESOLVE_BEST_VOICES)",
+            name="Best Available Text-to-Speech Voice",
             pillar=Pillar.OPERATIONAL_EXCELLENCE,
             severity=Severity.LOW,
             description=(
                 "Reports whether the `AUTO_RESOLVE_BEST_VOICES` instance "
-                "attribute is enabled. When on, Amazon Connect automatically "
-                "substitutes an equivalent Amazon Polly voice from the same "
-                "locale if a flow's SSML `<voice>` tag names a voice that "
-                "is unavailable — a resilience feature for TTS prompts."
+                "attribute is enabled. Amazon Connect can automatically select "
+                "the best available Amazon Polly variant of a text-to-speech voice."
             ),
         )
 
@@ -212,38 +203,33 @@ class AutoResolveTasksCheck(BaseCheck):
                 InstanceId=instance.instance_id,
                 AttributeType="AUTO_RESOLVE_BEST_VOICES",
             )
-        except Exception:
-            # This attribute may not exist on all instances; treat as unconfigured.
-            resp = {"Attribute": {"Value": "false"}}
+        except Exception as error:
+            if factory.is_access_denied(error):
+                return self.skipped_for_access_denied(context, "connect:DescribeInstanceAttribute")
+            raise
 
-        enabled = resp.get("Attribute", {}).get("Value", "false").lower() == "true"
-
-        if enabled:
-            description = (
-                f"Connect instance {instance.display_name} has "
-                "`AUTO_RESOLVE_BEST_VOICES` **enabled**. If any of your "
-                'contact flows use SSML `<voice name="...">` tags and the '
-                "named voice becomes unavailable (retired, region-limited, "
-                "language mismatch), Connect will automatically substitute "
-                "another voice from the same locale rather than failing the "
-                "prompt. No action needed — this is a resilience feature."
-            )
-        else:
-            description = (
-                f"Connect instance {instance.display_name} has "
-                "`AUTO_RESOLVE_BEST_VOICES` **disabled**. If a flow uses "
-                'SSML `<voice name="...">` tags and the named voice '
-                "becomes unavailable, the prompt may fall through to error "
-                "handling instead of speaking. Only relevant if you use "
-                "SSML voice overrides in your flows; the default TTS path "
-                "(no `<voice>` tag) is unaffected."
+        value = resp.get("Attribute", {}).get("Value")
+        if not isinstance(value, str) or value.lower() not in {"true", "false"}:
+            return self.create_finding(
+                status=CheckStatus.SKIPPED,
+                resource_id=instance.instance_id,
+                resource_type="ConnectInstance",
+                description="Skipped: Connect did not return a boolean value for AUTO_RESOLVE_BEST_VOICES.",
+                evidence={"evidence_complete": False},
             )
 
+        enabled = value.lower() == "true"
+        status = "enabled" if enabled else "disabled"
         return self.create_finding(
             status=CheckStatus.PASS,
             resource_id=instance.instance_id,
             resource_type="ConnectInstance",
-            description=description,
+            description=(
+                f"Connect instance {instance.display_name} has "
+                f"`AUTO_RESOLVE_BEST_VOICES` **{status}**. "
+                "This setting lets Connect select the best available Amazon Polly variant "
+                "of a text-to-speech voice."
+            ),
             evidence={"auto_resolve_best_voices_enabled": enabled},
         )
 

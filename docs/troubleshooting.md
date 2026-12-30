@@ -138,12 +138,39 @@ finding's JSON evidence for the affected flow IDs. The analyzer can log
 `Contact flow content is not a JSON object for` with the flow ID. Verify the
 affected flow content and rerun the assessment.
 
+`Skipped: contact flow content could not be parsed for callback review.` means
+the Queue Callback Availability Review encountered unreadable flow content.
+Review the `flows_unanalyzed` count and verify that the instance's flows return
+valid content from `DescribeContactFlow` before rerunning.
+
+### Lambda function targets could not be resolved
+
+`Skipped: Lambda function targets could not be resolved for N call site(s).`
+means Excessive Agency found Lambda actions whose targets could not be
+determined from the exported flow. Use `unresolved_call_sites` in the finding's
+JSON evidence to locate the actions and identify the execution roles for any
+runtime-selected Lambda functions.
+
+### Phone destinations could not be read
+
+`Skipped: Phone destinations could not be read for N external transfer(s).`
+means the external transfer review encountered missing or unreadable phone
+destinations. Find the affected actions under `unresolved_transfers` in the
+finding's JSON evidence and inspect their destination configuration.
+
 ### `connect:ListBots returned Lex V2 records without AliasArn.`
 
 The analyzer skips those records and keeps the integrations it can identify,
 including valid Lex aliases from later pages and S3 storage configurations.
 The integration inventory is marked incomplete, so checks that require a
 complete inventory report `SKIPPED`.
+
+### Service Quotas access is denied
+
+Capacity checks need `servicequotas:ListAWSDefaultServiceQuotas` and
+`servicequotas:ListServiceQuotas` to determine the limits in force. The
+skipped finding names the denied action. Restore that access and rerun the
+assessment.
 
 ### `Skipped: connect:SearchUsers did not return a complete user inventory.`
 

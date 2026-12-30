@@ -521,7 +521,7 @@ def build_sample_result(seed: int) -> AssessmentResult:
                 check = base_checks[control.control_id]
                 # Keep the seeded outcomes for the other controls stable.
                 status = _status_for(rng, len(findings))
-                if control.control_id == "sec-iam-deep-001":
+                if control.control_id in ("sec-iam-deep-001", "cost-occupancy-001", "cost-acw-001"):
                     finding = check.safe_execute(
                         CheckContext(
                             instance=instance,

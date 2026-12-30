@@ -19,7 +19,7 @@ from typing import Dict, List, Optional
 from ..models import (
     CheckStatus,
     ContactFlow,
-    ContactFlowGraph,
+    FindingDisposition,
     FlowAction,
     Pillar,
     Remediation,
@@ -27,10 +27,10 @@ from ..models import (
     RemediationStep,
     Severity,
 )
-from ..parsers import ContactFlowParser, reachable_from_entry
+from ..parsers import reachable_from_entry
+from ..parsers.flow_patterns import PHONE_TRANSFER_ACTION_TYPES
 from .base import BaseCheck, CheckContext
-
-_PARSER = ContactFlowParser()
+from .flow_content import FlowParseCoverage, parse_flow
 
 # Patterns indicating sensitive data in attribute names (case-insensitive).
 # These are DETECTION substrings for flagging PII/PCI/PHI stored in contact
@@ -53,29 +53,6 @@ _SENSITIVE_ATTR_PATTERNS = (
     "taxid",
     "passportnumber",
 )
-
-# Transfer-to-phone-number action type variants.
-_PHONE_TRANSFER_TYPES = {
-    "TransferContactToPhoneNumber",
-    "TransferToPhoneNumber",
-}
-
-
-def _parse_flow(flow: ContactFlow) -> Optional[ContactFlowGraph]:
-    """Parse a ContactFlow's content into a graph; return None on failure."""
-    if not flow.content or not isinstance(flow.content, dict):
-        return None
-    try:
-        return _PARSER.parse(flow.content)
-    except Exception:
-        return None
-
-
-def _is_dynamic_reference(value) -> bool:
-    """True if the value references a contact attribute or external source."""
-    if not isinstance(value, str):
-        return False
-    return value.startswith("$.") or value.startswith("$[")
 
 
 # Matches a JSONPath-style contact attribute reference embedded anywhere in
@@ -177,15 +154,17 @@ def _prompt_text_and_markup(action: FlowAction) -> tuple[str, bool]:
 
 
 def _get_phone_destination(action: FlowAction) -> Optional[str]:
-    """Extract the phone number destination from a transfer action."""
+    """Extract a literal or JSONPath destination from a transfer action."""
     params = action.parameters or {}
-    return (
-        params.get("PhoneNumber")
-        or params.get("ContactFlowId")  # some older formats
-        or params.get("Endpoint", {}).get("Address")
-        if isinstance(params.get("Endpoint"), dict)
-        else params.get("PhoneNumber")
-    )
+    destination = params.get("ThirdPartyPhoneNumber") or params.get("PhoneNumber")
+    endpoint = params.get("Endpoint")
+    if not destination and isinstance(endpoint, dict):
+        destination = params.get("ContactFlowId") or endpoint.get("Address")
+    while isinstance(destination, dict):
+        destination = destination.get("Value", destination.get("StaticValue"))
+    if isinstance(destination, str):
+        return destination.strip() or None
+    return None
 
 
 class DynamicPromptInjectionCheck(BaseCheck):
@@ -258,7 +237,7 @@ class DynamicPromptInjectionCheck(BaseCheck):
                 )
                 continue
 
-            graph = _parse_flow(flow)
+            graph = parse_flow(flow)
             if graph is None:
                 unanalyzed_flows.append(
                     {"flow": flow.name, "flow_id": flow.id, "reason": "flow content parse failed"}
@@ -266,9 +245,6 @@ class DynamicPromptInjectionCheck(BaseCheck):
                 continue
 
             flows_parsed += 1
-            if not graph.actions:
-                flows_analyzed += 1
-                continue
             if graph.entry_point_id not in graph.actions:
                 unanalyzed_flows.append(
                     {
@@ -469,9 +445,10 @@ class LambdaResponseValidationCheck(BaseCheck):
     def execute(self, context: CheckContext):
         instance = context.instance
         flagged = []
+        coverage = FlowParseCoverage()
 
         for flow in instance.contact_flows:
-            graph = _parse_flow(flow)
+            graph = coverage.parse(flow)
             if not graph:
                 continue
             for action in graph.actions.values():
@@ -492,6 +469,7 @@ class LambdaResponseValidationCheck(BaseCheck):
                         }
                     )
 
+        evidence = coverage.evidence()
         if flagged:
             return self.create_finding(
                 status=CheckStatus.FAIL,
@@ -499,9 +477,9 @@ class LambdaResponseValidationCheck(BaseCheck):
                 resource_type="ContactFlow",
                 description=(
                     f"{len(flagged)} Lambda invocation(s) branch on return "
-                    "values without a default fallback path."
+                    f"values without a default fallback path.{coverage.note()}"
                 ),
-                evidence={"flagged_lambdas": flagged},
+                evidence={**evidence, "flagged_lambdas": flagged},
                 structured_remediation=Remediation(
                     summary="Add default/fallback branches after Lambda invocations.",
                     target_resources=[f["action_id"] for f in flagged],
@@ -519,17 +497,20 @@ class LambdaResponseValidationCheck(BaseCheck):
                 ),
             )
 
+        if coverage.unanalyzed_flows:
+            return coverage.skipped_finding(self, context, evidence)
+
         return self.create_finding(
             status=CheckStatus.PASS,
             resource_id=instance.instance_id,
             resource_type="ContactFlow",
             description="Lambda branching includes default paths.",
-            evidence={"flows_analyzed": len(instance.contact_flows)},
+            evidence=evidence,
         )
 
 
 class ExternalTransferTollFraudCheck(BaseCheck):
-    """Detect dynamic phone-number transfers (toll fraud risk, Req 22)."""
+    """Identify dynamic phone-number transfers for toll-fraud review."""
 
     def __init__(self):
         super().__init__(
@@ -537,69 +518,74 @@ class ExternalTransferTollFraudCheck(BaseCheck):
             name="External Transfer Toll Fraud Risk",
             pillar=Pillar.SECURITY,
             severity=Severity.CRITICAL,
+            disposition=FindingDisposition.MANUAL_REVIEW,
             description=(
-                "Detects contact flows that transfer calls to dynamically "
-                "determined phone numbers without a validation step, "
-                "exposing the instance to toll fraud."
+                "Identifies external transfer actions with dynamic phone destinations "
+                "for review of their source and destination controls."
             ),
         )
 
     def execute(self, context: CheckContext):
         instance = context.instance
         flagged = []
+        unresolved = []
         static_count = 0
+        coverage = FlowParseCoverage()
 
         for flow in instance.contact_flows:
-            graph = _parse_flow(flow)
+            graph = coverage.parse(flow)
             if not graph:
                 continue
             for action in graph.actions.values():
-                if action.action_type not in _PHONE_TRANSFER_TYPES:
+                if action.action_type not in PHONE_TRANSFER_ACTION_TYPES:
                     continue
+                call_site = {"flow": flow.name, "flow_id": flow.id, "action_id": action.action_id}
                 dest = _get_phone_destination(action)
-                if dest and _is_dynamic_reference(dest):
-                    flagged.append(
-                        {
-                            "flow": flow.name,
-                            "flow_id": flow.id,
-                            "action_id": action.action_id,
-                            "dynamic_source": dest,
-                        }
-                    )
+                if dest is None:
+                    unresolved.append(call_site)
+                elif dest.startswith(("$.", "$[")):
+                    flagged.append({**call_site, "dynamic_source": dest})
                 else:
                     static_count += 1
 
+        evidence = {
+            **coverage.evidence(),
+            "static_transfers": static_count,
+            "unresolved_transfers": unresolved,
+            "validation_assessed": False,
+        }
+        unresolved_message = (
+            f"Phone destinations could not be read for {len(unresolved)} external transfer(s)."
+        )
         if flagged:
+            unresolved_note = f" {unresolved_message}" if unresolved else ""
             return self.create_finding(
                 status=CheckStatus.FAIL,
                 resource_id=instance.instance_id,
                 resource_type="ContactFlow",
                 description=(
-                    f"{len(flagged)} external transfer(s) use a dynamic phone "
-                    "number without validation — toll fraud risk."
+                    f"{len(flagged)} external transfer(s) reference a dynamic phone destination. "
+                    "Review where each value comes from and verify whether reachable routes "
+                    f"constrain it to approved numbers.{coverage.note()}{unresolved_note}"
                 ),
-                evidence={
-                    "dynamic_transfers": flagged,
-                    "static_transfers": static_count,
-                },
+                evidence={**evidence, "dynamic_transfers": flagged},
                 structured_remediation=Remediation(
-                    summary="Constrain dynamic transfer destinations to an allowlist.",
+                    summary="Review destination controls on dynamic external transfers.",
                     target_resources=[f["action_id"] for f in flagged],
                     steps=[
                         RemediationStep(
                             order=1,
                             instruction=(
-                                "Add a Check Attribute or Lambda validation "
-                                "action before the transfer that confirms the "
-                                "destination number is on a pre-approved list."
+                                "Trace each flagged destination to its source and verify "
+                                "that reachable paths enforce the approved-number allowlist."
                             ),
                         ),
                         RemediationStep(
                             order=2,
                             instruction=(
-                                "Alternatively, replace the dynamic reference "
-                                "with a static, hardcoded number for each "
-                                "known destination."
+                                "If a reachable path can supply an unapproved number, "
+                                "enforce the allowlist before the transfer or use a fixed "
+                                "approved destination."
                             ),
                         ),
                     ],
@@ -612,12 +598,24 @@ class ExternalTransferTollFraudCheck(BaseCheck):
                 ),
             )
 
+        if coverage.unanalyzed_flows:
+            return coverage.skipped_finding(self, context, evidence)
+
+        if unresolved:
+            return self.create_finding(
+                status=CheckStatus.SKIPPED,
+                resource_id=instance.instance_id,
+                resource_type="ContactFlow",
+                description=f"Skipped: {unresolved_message}",
+                evidence=evidence,
+            )
+
         return self.create_finding(
             status=CheckStatus.PASS,
             resource_id=instance.instance_id,
             resource_type="ContactFlow",
             description=(f"All {static_count} external transfer(s) use static phone numbers."),
-            evidence={"static_transfers": static_count},
+            evidence=evidence,
         )
 
 
@@ -640,9 +638,10 @@ class SensitiveDataInAttributesCheck(BaseCheck):
     def execute(self, context: CheckContext):
         instance = context.instance
         flagged = []
+        coverage = FlowParseCoverage()
 
         for flow in instance.contact_flows:
-            graph = _parse_flow(flow)
+            graph = coverage.parse(flow)
             if not graph:
                 continue
             for action in graph.actions.values():
@@ -664,6 +663,7 @@ class SensitiveDataInAttributesCheck(BaseCheck):
                                 }
                             )
 
+        evidence = coverage.evidence()
         if flagged:
             # Group flagged items by flow so the reader can jump to each
             # flow once rather than scanning a de-duplicated action list.
@@ -688,7 +688,7 @@ class SensitiveDataInAttributesCheck(BaseCheck):
                 description=(
                     f"**{len(flagged)} `Set contact attributes` action(s) in "
                     f"{len(by_flow)} flow(s) store data under names that "
-                    "look like PII or credentials.**\n\n"
+                    f"look like PII or credentials.**{coverage.note()}\n\n"
                     "The attribute name is the giveaway — this check "
                     "watches for keys like `ssn`, `dob`, `creditcard`, "
                     "`cvv`, `pin`, `password`, `accountnumber`, "
@@ -724,7 +724,7 @@ class SensitiveDataInAttributesCheck(BaseCheck):
                     "the full number. The attribute in the flow then "
                     "carries only the token — logs and CTRs stay clean."
                 ),
-                evidence={"flagged_attributes": flagged},
+                evidence={**evidence, "flagged_attributes": flagged},
                 structured_remediation=Remediation(
                     summary=(
                         "Replace raw-PII contact attributes with tokenized "
@@ -781,19 +781,22 @@ class SensitiveDataInAttributesCheck(BaseCheck):
                 ),
             )
 
+        if coverage.unanalyzed_flows:
+            return coverage.skipped_finding(self, context, evidence)
+
         return self.create_finding(
             status=CheckStatus.PASS,
             resource_id=instance.instance_id,
             resource_type="ContactFlow",
             description=(
-                f"None of the {len(instance.contact_flows)} flow(s) "
+                f"None of the {coverage.flows_analyzed} flow(s) "
                 "analyzed store data under attribute names that look like "
                 "PII or credentials (ssn, dob, creditcard, cvv, pin, "
                 "accountnumber, etc.). If PII passes through a flow at "
                 "all, this pattern keeps it out of CTRs and flow logs — "
                 "which is where accidental exposure usually happens."
             ),
-            evidence={"flows_analyzed": len(instance.contact_flows)},
+            evidence=evidence,
         )
 
 
@@ -815,9 +818,10 @@ class PIIInPromptsCheck(BaseCheck):
     def execute(self, context: CheckContext):
         instance = context.instance
         flagged = []
+        coverage = FlowParseCoverage()
 
         for flow in instance.contact_flows:
-            graph = _parse_flow(flow)
+            graph = coverage.parse(flow)
             if not graph:
                 continue
             for action in graph.actions.values():
@@ -858,6 +862,7 @@ class PIIInPromptsCheck(BaseCheck):
                             )
                         break  # one flag per action is enough
 
+        evidence = coverage.evidence()
         if flagged:
             worst_lines = []
             for f in flagged[:3]:
@@ -878,7 +883,7 @@ class PIIInPromptsCheck(BaseCheck):
                 description=(
                     f"**{len(flagged)} voice prompt(s) speak a piece of "
                     "sensitive data back to the caller without masking "
-                    "it.**\n\n"
+                    f"it.**{coverage.note()}\n\n"
                     "The check reads the `Text` parameter of every "
                     "`Play prompt` / `Message participant` action, looks "
                     "for references to values that sound like PII "
@@ -917,7 +922,7 @@ class PIIInPromptsCheck(BaseCheck):
                     "full number back, it's redacted from the recording "
                     "and transcript."
                 ),
-                evidence={"flagged_prompts": flagged},
+                evidence={**evidence, "flagged_prompts": flagged},
                 structured_remediation=Remediation(
                     summary=(
                         "Voice only the last 4 digits (or a tokenized "
@@ -962,12 +967,15 @@ class PIIInPromptsCheck(BaseCheck):
                 ),
             )
 
+        if coverage.unanalyzed_flows:
+            return coverage.skipped_finding(self, context, evidence)
+
         return self.create_finding(
             status=CheckStatus.PASS,
             resource_id=instance.instance_id,
             resource_type="ContactFlow",
             description=(
-                f"None of the {len(instance.contact_flows)} flow(s) "
+                f"None of the {coverage.flows_analyzed} flow(s) "
                 "analyzed voice sensitive attributes (ssn, dob, "
                 "creditcard, accountnumber, etc.) to callers without a "
                 "masking hint nearby (`last4`, `ending in`, `substring`, "
@@ -975,7 +983,7 @@ class PIIInPromptsCheck(BaseCheck):
                 "out of call recordings and stops passers-by in the "
                 "caller's environment from overhearing account numbers."
             ),
-            evidence={"flows_analyzed": len(instance.contact_flows)},
+            evidence=evidence,
         )
 
 

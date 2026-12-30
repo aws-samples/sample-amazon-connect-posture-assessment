@@ -12,11 +12,11 @@ logic and can be updated without touching check modules.
 from dataclasses import dataclass
 from typing import Optional
 
-# Published Connect pricing constants (approximate, USD).
-# Source: https://aws.amazon.com/connect/pricing/
-DID_DAILY_COST_US = 0.06  # US DID per day
-DID_DAILY_COST_INTL = 0.10  # Generic international DID per day (varies by country)
-TELEPHONY_PER_MINUTE = 0.018  # Inbound per-minute (US)
+# Published U.S. DID reference rates for US West (Oregon), verified December 2026.
+# https://aws.amazon.com/products/connect/customer/pricing/appendix/#Global_Telephony
+DID_DAILY_COST_US = 0.03
+TELEPHONY_PER_MINUTE = 0.0022
+US_DID_REFERENCE_RATE_SCOPE = "US West (Oregon), December 2026"
 AGENT_HANDLED_COST_AVG = 6.0  # Industry average cost per agent-handled contact
 
 DISCLAIMER = "Estimate based on published AWS pricing and detected metrics, not actual invoices."
@@ -36,12 +36,19 @@ def estimate_unused_numbers_cost(
     unused_count: int,
     country_code: str = "US",
 ) -> CostImpactEstimate:
-    """Estimate monthly cost of unused phone numbers (Req 41.1)."""
-    daily = DID_DAILY_COST_US if country_code == "US" else DID_DAILY_COST_INTL
-    monthly = unused_count * daily * 30
+    """Apply the US West (Oregon) U.S. DID reference rate for 30 days."""
+    if country_code != "US":
+        return CostImpactEstimate(
+            confidence="unable_to_calculate",
+            calculation_basis="Reference pricing is available only for U.S. DID numbers",
+        )
+    monthly = unused_count * DID_DAILY_COST_US * 30
     return CostImpactEstimate(
         monthly_estimate_usd=round(monthly, 2),
-        calculation_basis=(f"{unused_count} unused DID(s) x ${daily}/day x 30 days"),
+        calculation_basis=(
+            f"{unused_count} U.S. DID number(s) x ${DID_DAILY_COST_US}/day x 30 days "
+            f"at the published reference rate ({US_DID_REFERENCE_RATE_SCOPE})"
+        ),
     )
 
 
@@ -65,11 +72,11 @@ def estimate_containment_savings(
     )
 
 
-def estimate_callback_savings(
+def estimate_inbound_hold_telephony_cost(
     avg_hold_minutes: float,
     calls_per_month: int,
 ) -> CostImpactEstimate:
-    """Estimate hold-time telephony savings from callbacks (Req 41.3)."""
+    """Estimate inbound U.S. DID telephony costs for hold time in US West (Oregon)."""
     if calls_per_month <= 0 or avg_hold_minutes <= 0:
         return CostImpactEstimate(
             confidence="unable_to_calculate",
@@ -80,6 +87,7 @@ def estimate_callback_savings(
         monthly_estimate_usd=round(monthly, 2),
         calculation_basis=(
             f"{calls_per_month} calls x {avg_hold_minutes:.1f} min hold "
-            f"x ${TELEPHONY_PER_MINUTE}/min"
+            f"x ${TELEPHONY_PER_MINUTE}/min at the U.S. DID reference rate "
+            f"({US_DID_REFERENCE_RATE_SCOPE})"
         ),
     )

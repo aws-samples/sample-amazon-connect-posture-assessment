@@ -87,6 +87,18 @@ def test_sample_result_preserves_catalog_metadata_and_representative_outcomes():
         assert finding.methodology is control.methodology
         assert finding.instance_id is not None
 
+    guidance = [
+        finding
+        for finding in result.findings
+        if finding.check_id in {"cost-occupancy-001", "cost-acw-001"}
+    ]
+    assert len(guidance) == 2 * len(result.instances)
+    assert {finding.status for finding in guidance} == {CheckStatus.SKIPPED}
+    assert {finding.evidence["metric"] for finding in guidance} == {
+        "AGENT_OCCUPANCY",
+        "AVG_AFTER_CONTACT_WORK_TIME",
+    }
+
 
 def test_sample_metadata_tool_version_matches_package_version():
     # Arrange

@@ -9,12 +9,8 @@ These checks wrap the parser's graph/pattern functions into assessment findings:
 - res-flow-loops-001      : Unbounded loop detection (Req 4)
 """
 
-from typing import Optional
-
 from ..models import (
     CheckStatus,
-    ContactFlow,
-    ContactFlowGraph,
     Pillar,
     Remediation,
     RemediationReference,
@@ -22,20 +18,19 @@ from ..models import (
     Severity,
 )
 from ..parsers import (
-    ContactFlowParser,
     detect_cycles,
     is_default_sample_flow,
     reachable_from_entry,
 )
 from ..parsers.flow_patterns import (
     AGENT_ROUTING_ACTION_TYPES,
+    PHONE_TRANSFER_ACTION_TYPES,
     detect_authentication,
     detect_personalization,
     detect_transfers,
 )
 from .base import BaseCheck, CheckContext
-
-_PARSER = ContactFlowParser()
+from .flow_content import FlowParseCoverage, parse_flow
 
 # Action types that can produce an error transition.
 _ERROR_CAPABLE_TYPES = {
@@ -43,22 +38,12 @@ _ERROR_CAPABLE_TYPES = {
     "ConnectParticipantWithLexBot",
     "TransferToQueue",
     "TransferContactToQueue",
-    "TransferContactToPhoneNumber",
-    "TransferToPhoneNumber",
+    *PHONE_TRANSFER_ACTION_TYPES,
     "GetParticipantInput",
     "GetUserInput",
     "StoreUserInput",
     "InvokeFlowModule",
 }
-
-
-def _parse_flow(flow: ContactFlow) -> Optional[ContactFlowGraph]:
-    if not flow.content or not isinstance(flow.content, dict):
-        return None
-    try:
-        return _PARSER.parse(flow.content)
-    except Exception:
-        return None
 
 
 class AuthenticationPatternCheck(BaseCheck):
@@ -92,7 +77,7 @@ class AuthenticationPatternCheck(BaseCheck):
         customer_flows = [f for f in instance.contact_flows if not is_default_sample_flow(f)]
 
         for flow in customer_flows:
-            graph = _parse_flow(flow)
+            graph = parse_flow(flow)
             if not graph:
                 continue
             has_queue = any(
@@ -194,7 +179,7 @@ class PersonalizationAnalysisCheck(BaseCheck):
         summary = []
 
         for flow in instance.contact_flows:
-            graph = _parse_flow(flow)
+            graph = parse_flow(flow)
             if not graph:
                 continue
             pers = detect_personalization(graph)
@@ -264,7 +249,7 @@ class ErrorHandlingCompletenessCheck(BaseCheck):
                     {"flow": flow.name, "flow_id": flow.id, "reason": "flow content unavailable"}
                 )
                 continue
-            graph = _parse_flow(flow)
+            graph = parse_flow(flow)
             if graph is None:
                 skipped_flows.append(
                     {"flow": flow.name, "flow_id": flow.id, "reason": "flow content parse failed"}
@@ -437,9 +422,10 @@ class LoopDetectionCheck(BaseCheck):
     def execute(self, context: CheckContext):
         instance = context.instance
         unbounded_flows = []
+        coverage = FlowParseCoverage()
 
         for flow in instance.contact_flows:
-            graph = _parse_flow(flow)
+            graph = coverage.parse(flow)
             if not graph:
                 continue
             cycles = detect_cycles(graph)
@@ -455,7 +441,7 @@ class LoopDetectionCheck(BaseCheck):
                 )
 
         evidence = {
-            "flows_analyzed": len(instance.contact_flows),
+            **coverage.evidence(),
             "flows_with_unbounded_loops": len(unbounded_flows),
         }
 
@@ -467,7 +453,7 @@ class LoopDetectionCheck(BaseCheck):
                 resource_type="ContactFlow",
                 description=(
                     f"{len(unbounded_flows)} flow(s) contain unbounded loops "
-                    "that could trap callers indefinitely."
+                    f"that could trap callers indefinitely.{coverage.note()}"
                 ),
                 evidence=evidence,
                 structured_remediation=Remediation(
@@ -485,6 +471,9 @@ class LoopDetectionCheck(BaseCheck):
                     ],
                 ),
             )
+
+        if coverage.unanalyzed_flows:
+            return coverage.skipped_finding(self, context, evidence)
 
         # PASS description in plain language: what a "loop" is in a Connect
         # flow, what "unbounded" means, and why it matters — not everyone
@@ -542,7 +531,7 @@ class UnreachableActionsCheck(BaseCheck):
                     {"flow": flow.name, "flow_id": flow.id, "reason": "flow content unavailable"}
                 )
                 continue
-            graph = _parse_flow(flow)
+            graph = parse_flow(flow)
             if graph is None:
                 skipped_flows.append(
                     {"flow": flow.name, "flow_id": flow.id, "reason": "flow content parse failed"}
