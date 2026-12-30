@@ -27,8 +27,9 @@ if TYPE_CHECKING:
 
 
 def _error_code(error: BaseException) -> Optional[str]:
-    """AWS error code for a botocore ClientError, else None (never the message)."""
-    response = getattr(error, "response", None)
+    """Return the AWS error code even when the resilience layer wrapped it."""
+    original_error = getattr(error, "original_error", None) or error
+    response = getattr(original_error, "response", None)
     if isinstance(response, dict):
         code = (response.get("Error") or {}).get("Code")
         if isinstance(code, str):
@@ -98,6 +99,7 @@ class BaseCheck(ABC):
         self.remediation_template = remediation_template
         self.disposition = disposition
         self.methodology = methodology
+        self.requires_flow_analysis = False
         self.logger = logging.getLogger(f"check.{check_id}")
 
     @abstractmethod
@@ -265,6 +267,19 @@ class BaseCheck(ABC):
             context=context,
         )
 
+    def skipped_for_incomplete_flow_inventory(self, context: CheckContext) -> Finding | None:
+        if not context.instance.contact_flow_inventory_incomplete:
+            return None
+        return self.create_finding(
+            status=CheckStatus.SKIPPED,
+            resource_id=context.instance.instance_id,
+            resource_type="ConnectInstance",
+            description="Skipped: contact flow discovery did not return a complete inventory.",
+            remediation="Review the reported discovery error and rerun the assessment.",
+            evidence={"evidence_complete": False},
+            context=context,
+        )
+
     def not_applicable(
         self,
         context: "CheckContext",
@@ -319,18 +334,24 @@ class BaseCheck(ABC):
         """
         token = _ACTIVE_CHECK_CONTEXT.set(context)
         try:
+            if self.requires_flow_analysis:
+                if skipped := self.skipped_for_incomplete_flow_inventory(context):
+                    return skipped
             self.logger.debug(f"Executing check {self.check_id}")
             result = self.execute(context)
             self.logger.debug(f"Check {self.check_id} completed with status {result.status}")
             return result
         except Exception as e:
             self.logger.error(f"Check {self.check_id} failed with error: {str(e)}")
+            evidence = {"error": str(e), "error_type": type(e).__name__}
+            if error_code := _error_code(e):
+                evidence["error_code"] = error_code
             return self.create_finding(
                 status=CheckStatus.ERROR,
                 resource_id=context.instance.instance_id,
                 resource_type="ConnectInstance",
                 description=f"Check execution failed: {str(e)}",
-                evidence={"error": str(e), "error_type": type(e).__name__},
+                evidence=evidence,
                 context=context,
             )
         finally:

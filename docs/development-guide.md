@@ -253,6 +253,17 @@ except ClientError as e:
     raise
 ```
 
+Checks that need complete flow content can use `FlowParseCoverage` in
+`checks/flow_content.py` to track parsed and unreadable flows. A failure
+supported by parsed evidence can retain its status and report incomplete
+coverage. An outcome that depends on the full inventory should skip when
+any in-scope content is unreadable.
+
+Queue analysis collects orphaned queue IDs per invocation. Use
+`QueueAnalyzer.get_orphaned_queue_summary(instance_id)` for a specific
+instance during parallel analysis. Calling it without an ID returns the
+summary from the latest finished invocation.
+
 ### 2. Add the atomic catalog record and register the executor
 
 Add an `AtomicControl` definition in

@@ -122,6 +122,29 @@ aws sso login --profile my-sso-profile
 
 ## Assessment issues
 
+### Contact flow discovery did not return a complete inventory
+
+The message `Skipped: contact flow discovery did not return a complete inventory.`
+means the instance's flow inventory could not be collected. Review the
+`ContactFlowAnalyzer failed for` execution error for the underlying API failure,
+restore the required access or retry after a transient failure, then rerun.
+
+The message `Skipped: contact flow content could not be parsed for N of M
+discovered flow(s).` means that discovery completed, but one or more flow
+documents were unavailable or unusable. Check `unanalyzed_flows` in the
+finding's JSON evidence for the affected flow IDs. The analyzer can log
+`Contact flow content is missing or empty for`,
+`Failed to parse contact flow content for`, or
+`Contact flow content is not a JSON object for` with the flow ID. Verify the
+affected flow content and rerun the assessment.
+
+### `connect:ListBots returned Lex V2 records without AliasArn.`
+
+The analyzer skips those records and keeps the integrations it can identify,
+including valid Lex aliases from later pages and S3 storage configurations.
+The integration inventory is marked incomplete, so checks that require a
+complete inventory report `SKIPPED`.
+
 ### `Skipped: connect:SearchUsers did not return a complete user inventory.`
 
 The user security profile and cost configuration checks need every page of

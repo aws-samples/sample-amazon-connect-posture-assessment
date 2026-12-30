@@ -47,6 +47,7 @@ class ContactFlowAnalyzer(BaseAnalyzer):
 
             contact_flows = self._discover_contact_flows(instance.instance_id)
             instance.contact_flows = contact_flows
+            instance.contact_flow_inventory_incomplete = False
 
             self.logger.info(
                 f"Analyzed {len(contact_flows)} contact flows for instance {instance.instance_id}"
@@ -54,6 +55,8 @@ class ContactFlowAnalyzer(BaseAnalyzer):
             return instance
 
         except Exception as e:
+            instance.contact_flows = []
+            instance.contact_flow_inventory_incomplete = True
             self.logger.error(
                 f"Failed to analyze contact flows for instance {instance.instance_id}: {str(e)}"
             )
@@ -153,7 +156,10 @@ class ContactFlowAnalyzer(BaseAnalyzer):
             )
 
             contact_flow_details = response.get("ContactFlow", {})
-            content_string = contact_flow_details.get("Content", "{}")
+            content_string = contact_flow_details.get("Content")
+            if not isinstance(content_string, str) or not content_string.strip():
+                self.logger.warning(f"Contact flow content is missing or empty for {flow_id}")
+                return None
 
             # Parse the contact flow content JSON.
             #
@@ -178,14 +184,22 @@ class ContactFlowAnalyzer(BaseAnalyzer):
             # the extra key.
             try:
                 content = json.loads(content_string)
-                if isinstance(content, dict):
-                    content["action_summary"] = self._analyze_actions(
-                        content.get("Actions", []) or []
-                    )
-                return content
             except json.JSONDecodeError as e:
                 self.logger.warning(f"Failed to parse contact flow content for {flow_id}: {str(e)}")
-                return {"raw_content": content_string, "parse_error": str(e)}
+                return None
+
+            if not isinstance(content, dict):
+                self.logger.warning(f"Contact flow content is not a JSON object for {flow_id}")
+                return None
+
+            actions = content.get("Actions")
+            if isinstance(actions, list):
+                try:
+                    content["action_summary"] = self._analyze_actions(actions)
+                except (AttributeError, TypeError):
+                    # Keep the document available for the checks that validate its shape.
+                    self.logger.warning(f"Failed to summarize contact flow actions for {flow_id}")
+            return content
 
         except Exception as e:
             self.logger.warning(f"Failed to get contact flow content for {flow_id}: {str(e)}")

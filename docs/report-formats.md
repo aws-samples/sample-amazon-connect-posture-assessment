@@ -34,6 +34,12 @@ numerator is passed controls. Its denominator is passed plus failed controls.
 Skipped controls, errors, Not Applicable records, manual reviews, and
 informational records do not enter the denominator.
 
+When contact flow inventory collection fails, flow-dependent controls report
+`skipped`. Other controls can still report outcomes supported by the evidence
+they collected. The JSON report retains the analyzer error in `execution_errors`.
+When the check runner catches an unhandled AWS service error, the finding's
+`evidence.error_code` contains the AWS error code if the response provides one.
+
 ## HTML
 
 HTML is a self-contained interactive report for browser review. It uses the

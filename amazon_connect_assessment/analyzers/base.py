@@ -7,6 +7,7 @@ components and extracting their configuration data.
 
 import logging
 from abc import ABC, abstractmethod
+from threading import local
 from typing import TYPE_CHECKING, Any, Dict, Iterator
 
 from ..models import ConnectInstance
@@ -35,6 +36,12 @@ class BaseAnalyzer(ABC):
         self.aws_client_factory = aws_client_factory
         self.config = config or {}
         self.logger = logging.getLogger(f"analyzer.{self.__class__.__name__}")
+        self._analysis_state = local()
+
+    @property
+    def last_error(self) -> str | None:
+        """Return the last analysis error on the calling thread."""
+        return getattr(self._analysis_state, "last_error", None)
 
     @abstractmethod
     def analyze(self, instance: ConnectInstance) -> ConnectInstance:
@@ -169,15 +176,16 @@ class BaseAnalyzer(ABC):
         failures don't crash the entire assessment process. Records the
         failure reason in self.last_error for upstream reporting.
         """
-        self.last_error: str | None = None
+        self._analysis_state.last_error = None
         try:
             self.logger.debug(f"Starting analysis for instance {instance.instance_id}")
             result = self.analyze(instance)
             self.logger.debug(f"Analysis completed for instance {instance.instance_id}")
             return result
         except Exception as e:
-            self.last_error = f"{self.__class__.__name__} failed for {instance.instance_id}: {e}"
-            self.logger.error(self.last_error)
+            error = f"{self.__class__.__name__} failed for {instance.instance_id}: {e}"
+            self._analysis_state.last_error = error
+            self.logger.error(error)
             return instance
 
     def get_component_count(self, instance: ConnectInstance, component_type: str) -> int:

@@ -6,10 +6,19 @@ check-execution, batch processing, progress tracking, and result-generation
 paths without hitting real AWS.
 """
 
+from threading import Event
 from unittest.mock import Mock, patch
 
+import pytest
+from botocore.exceptions import ClientError
+
+from amazon_connect_assessment.analyzers.base import BaseAnalyzer
+from amazon_connect_assessment.analyzers.contact_flow_analyzer import ContactFlowAnalyzer
+from amazon_connect_assessment.analyzers.integration_analyzer import IntegrationAnalyzer
+from amazon_connect_assessment.analyzers.security_profile_analyzer import SecurityProfileAnalyzer
 from amazon_connect_assessment.checks.registration import register_all_checks
 from amazon_connect_assessment.checks.registry import CheckRegistry
+from amazon_connect_assessment.engine import AssessmentEngine
 from amazon_connect_assessment.models import CheckStatus, ConnectInstance
 from amazon_connect_assessment.parallel_engine import (
     ParallelAssessmentEngine,
@@ -61,7 +70,127 @@ def _factory():
     return factory
 
 
+@pytest.mark.parametrize("engine_type", [AssessmentEngine, ParallelAssessmentEngine])
+@pytest.mark.parametrize(
+    ("analyzer_type", "operation", "flag", "inventory"),
+    [
+        (
+            SecurityProfileAnalyzer,
+            "list_security_profiles",
+            "security_profile_inventory_incomplete",
+            "security profiles",
+        ),
+        (
+            IntegrationAnalyzer,
+            "list_lambda_functions",
+            "integration_inventory_incomplete",
+            "integrations",
+        ),
+    ],
+    ids=["security-profiles", "integrations"],
+)
+def test_failed_inventory_page_skips_cost_check_until_inventory_can_be_read(
+    engine_type, analyzer_type, operation, flag, inventory
+):
+    instance = _make_instances(1)[0]
+    factory = _factory()
+    default_response = factory.call_api_with_resilience.return_value
+    second_page = Mock(side_effect=[RuntimeError("inventory page denied"), {}])
+
+    def call_api(client, operation_name, service_name, **kwargs):
+        if operation_name == operation:
+            if kwargs.get("NextToken") == "page-2":
+                return second_page()
+            return {"NextToken": "page-2"}
+        return default_response
+
+    factory.call_api_with_resilience.side_effect = call_api
+    engine = engine_type(factory, config={"skip_flow_analysis": True})
+    engine.enable_checkpoints(False)
+    engine.add_analyzer(analyzer_type(factory))
+    register_all_checks(engine.check_registry, check_ids={"cost-inefficient-001"})
+
+    with patch.object(engine, "discover_instances", return_value=[instance]):
+        result = engine.run_assessment()
+
+        (finding,) = result.findings
+        assert finding.status == CheckStatus.SKIPPED
+        assert finding.evidence["evidence_complete"] is False
+        assert finding.evidence["incomplete_inventories"] == [inventory]
+        assert getattr(instance, flag) is True
+        assert any("inventory page denied" in error for error in result.execution_errors)
+
+        retry = engine.run_assessment()
+
+    (finding,) = retry.findings
+    assert finding.status == CheckStatus.PASS
+    assert getattr(instance, flag) is False
+    assert retry.execution_errors == []
+    assert second_page.call_count == 2
+
+
 class TestParallelEngineRunAssessment:
+    def test_analysis_error_is_retained_when_another_instance_succeeds(self):
+        failed, healthy = _make_instances()
+        failure_recorded = Event()
+        healthy_finished = Event()
+
+        class Analyzer(BaseAnalyzer):
+            def analyze(self, instance):
+                if instance is failed:
+                    raise RuntimeError("analysis failed")
+                return instance
+
+            def safe_analyze(self, instance):
+                if instance is failed:
+                    result = super().safe_analyze(instance)
+                    failure_recorded.set()
+                    assert healthy_finished.wait(timeout=5)
+                    return result
+                assert failure_recorded.wait(timeout=5)
+                result = super().safe_analyze(instance)
+                healthy_finished.set()
+                return result
+
+        factory = _factory()
+        engine = ParallelAssessmentEngine(factory, max_workers=2)
+        engine.add_analyzer(Analyzer(factory))
+        assert len(engine._analyze_instances_parallel([failed, healthy])) == 2
+        assert engine.get_execution_errors() == ["Analyzer failed for inst-0: analysis failed"]
+
+    @pytest.mark.parametrize("engine_type", [AssessmentEngine, ParallelAssessmentEngine])
+    @pytest.mark.parametrize("denied_operation", [None, "ListContactFlows", "DescribeContactFlow"])
+    def test_flow_check_distinguishes_discovery_failure_from_empty_inventory(
+        self, engine_type, denied_operation
+    ):
+        instance = _make_instances(1)[0]
+        factory = _factory()
+        if denied_operation:
+            responses = []
+            if denied_operation == "DescribeContactFlow":
+                responses.append(
+                    {"ContactFlowSummaryList": [{"Id": "f1", "Arn": "arn:flow", "Name": "Flow"}]}
+                )
+            responses.append(ClientError({"Error": {"Code": "AccessDenied"}}, denied_operation))
+            factory.call_api_with_resilience.side_effect = responses
+        engine = engine_type(factory)
+        engine.enable_checkpoints(False)
+        engine.add_analyzer(ContactFlowAnalyzer(factory))
+        register_all_checks(engine.check_registry, check_ids={"res-flow-loops-001"})
+
+        with patch.object(engine, "discover_instances", return_value=[instance]):
+            result = engine.run_assessment()
+
+        (finding,) = result.findings
+        assert finding.instance_id == instance.instance_id
+        if denied_operation:
+            assert finding.status == CheckStatus.SKIPPED
+            assert finding.evidence["evidence_complete"] is False
+            assert any(denied_operation in error for error in result.execution_errors)
+        else:
+            assert finding.status == CheckStatus.PASS
+            assert not result.execution_errors
+
     def test_discovery_does_not_log_zero_progress_denominator(self, caplog):
         factory = _factory()
         engine = ParallelAssessmentEngine(factory, max_workers=2, batch_size=5)

@@ -46,6 +46,7 @@ class SecurityProfileAnalyzer(BaseAnalyzer):
 
             security_profiles = self._discover_security_profiles(instance.instance_id)
             instance.security_profiles = security_profiles
+            instance.security_profile_inventory_incomplete = False
 
             self.logger.info(
                 f"Analyzed {len(security_profiles)} security profiles for instance {instance.instance_id}"
@@ -53,6 +54,8 @@ class SecurityProfileAnalyzer(BaseAnalyzer):
             return instance
 
         except Exception as e:
+            instance.security_profiles = []
+            instance.security_profile_inventory_incomplete = True
             self.logger.error(
                 f"Failed to analyze security profiles for instance {instance.instance_id}: {str(e)}"
             )

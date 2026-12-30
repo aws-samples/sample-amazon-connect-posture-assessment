@@ -577,8 +577,9 @@ class AssessmentEngine:
         analyzed_instance = instance
         for analyzer in self.analyzers:
             analyzed_instance = analyzer.safe_analyze(analyzed_instance)
-            if analyzer.last_error:
-                self._execution_errors.append(analyzer.last_error)
+            error = analyzer.last_error
+            if error:
+                self._execution_errors.append(error)
 
         return analyzed_instance
 

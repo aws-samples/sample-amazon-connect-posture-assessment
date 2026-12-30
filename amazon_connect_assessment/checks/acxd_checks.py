@@ -12,12 +12,10 @@ import ast
 import threading
 import weakref
 from dataclasses import dataclass
-from typing import Optional
 
 from ..models import (
     CheckStatus,
     ContactFlow,
-    ContactFlowGraph,
     FindingDisposition,
     FlowAction,
     Pillar,
@@ -25,9 +23,10 @@ from ..models import (
     RemediationStep,
     Severity,
 )
-from ..parsers import ContactFlowParser, reachable_from_entry
+from ..parsers import reachable_from_entry
 from ..parsers.flow_patterns import is_default_sample_flow
 from .base import BaseCheck, CheckContext
+from .flow_content import parse_flow
 
 ACXD_ACTION_TYPE = "ConnectParticipantWithAgenticCX"
 _REQUIRED_ERROR_ROUTES = ("InputTimeLimitExceeded", "NoMatchingError")
@@ -49,15 +48,6 @@ class _FlowInventory:
     observations: tuple[_ActionObservation, ...]
     common_evidence: dict[str, object]
     limitations: tuple[str, ...]
-
-
-def _parse_flow(flow: ContactFlow) -> Optional[ContactFlowGraph]:
-    if not flow.content or not isinstance(flow.content, dict):
-        return None
-    try:
-        return ContactFlowParser().parse(flow.content)
-    except Exception:  # noqa: BLE001 - malformed customer content is incomplete evidence
-        return None
 
 
 def _transition_token(condition: object) -> str:
@@ -150,7 +140,7 @@ def _collect_inventory(context: CheckContext) -> _FlowInventory:
     unreachable_actions = 0
 
     for flow in customer_flows:
-        graph = _parse_flow(flow)
+        graph = parse_flow(flow)
         if graph is None:
             reason = (
                 "flow content unavailable"
@@ -158,11 +148,6 @@ def _collect_inventory(context: CheckContext) -> _FlowInventory:
                 else "flow content parse failed"
             )
             skipped_flows.append({"flow": flow.name, "flow_id": flow.id, "reason": reason})
-            continue
-        if not graph.actions:
-            skipped_flows.append(
-                {"flow": flow.name, "flow_id": flow.id, "reason": "flow has no actions"}
-            )
             continue
         if graph.entry_point_id not in graph.actions:
             skipped_flows.append(

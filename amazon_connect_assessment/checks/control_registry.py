@@ -217,6 +217,7 @@ class AtomicControlRegistry:
                 )
             check.disposition = control.disposition
             check.methodology = control.methodology
+            check.requires_flow_analysis = control.requires_flow_analysis
 
 
 _JOURNEY_EXECUTOR_KEY = "amazon_connect_assessment.journey.journey_scorer.generate_journey_findings"

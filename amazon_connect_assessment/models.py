@@ -274,6 +274,11 @@ class ConnectInstance:
     security_profiles: List[SecurityProfile] = field(default_factory=list)
     integrations: List[Integration] = field(default_factory=list)
     user_inventory: Optional[UserInventory] = None
+    contact_flow_inventory_incomplete: bool = False
+    queue_inventory_incomplete: bool = False
+    routing_profile_inventory_incomplete: bool = False
+    security_profile_inventory_incomplete: bool = False
+    integration_inventory_incomplete: bool = False
 
     @property
     def user_routing_profile_ids(self) -> List[Optional[str]]:

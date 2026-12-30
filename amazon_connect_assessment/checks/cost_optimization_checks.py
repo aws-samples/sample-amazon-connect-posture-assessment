@@ -20,6 +20,34 @@ def _flow_inventory_enabled(context: CheckContext) -> bool:
     )
 
 
+def _skipped_for_incomplete_configuration(
+    check: BaseCheck, context: CheckContext, *, include_integrations: bool = False
+) -> Finding | None:
+    instance = context.instance
+    incomplete = [
+        label
+        for label, unavailable in (
+            ("queues", instance.queue_inventory_incomplete),
+            ("routing profiles", instance.routing_profile_inventory_incomplete),
+            ("security profiles", instance.security_profile_inventory_incomplete),
+            ("contact flows", instance.contact_flow_inventory_incomplete),
+            ("integrations", include_integrations and instance.integration_inventory_incomplete),
+        )
+        if unavailable
+    ]
+    if not incomplete:
+        return None
+    return check.create_finding(
+        status=CheckStatus.SKIPPED,
+        resource_id=instance.instance_id,
+        resource_type="ConnectInstance",
+        description=f"Skipped: discovery was incomplete for {', '.join(incomplete)}.",
+        remediation="Review the reported discovery errors and rerun the assessment.",
+        evidence={"evidence_complete": False, "incomplete_inventories": incomplete},
+        context=context,
+    )
+
+
 class UnusedResourcesCheck(BaseCheck):
     """
     Check for unused resources that may be incurring unnecessary costs.
@@ -62,6 +90,8 @@ class UnusedResourcesCheck(BaseCheck):
         """
         instance = context.instance
         if skipped := self.skipped_for_incomplete_user_inventory(context):
+            return skipped
+        if skipped := _skipped_for_incomplete_configuration(self, context):
             return skipped
         assignments = instance.user_routing_profile_ids
         user_count = len(assignments)
@@ -224,6 +254,8 @@ class OversizedConfigurationCheck(BaseCheck):
         instance = context.instance
         if skipped := self.skipped_for_incomplete_user_inventory(context):
             return skipped
+        if skipped := _skipped_for_incomplete_configuration(self, context):
+            return skipped
         user_count = len(instance.user_routing_profile_ids)
 
         try:
@@ -377,6 +409,10 @@ class InefficientResourceAllocationCheck(BaseCheck):
         """
         instance = context.instance
         if skipped := self.skipped_for_incomplete_user_inventory(context):
+            return skipped
+        if skipped := _skipped_for_incomplete_configuration(
+            self, context, include_integrations=True
+        ):
             return skipped
         assignments = instance.user_routing_profile_ids
         user_count = len(assignments)

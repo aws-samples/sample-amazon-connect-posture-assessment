@@ -80,12 +80,17 @@ class IntegrationAnalyzer(BaseAnalyzer):
             # Analyze Lex bot integrations
             lex_integrations = self._analyze_lex_integrations(instance.instance_id)
             integrations.extend(lex_integrations)
+            lex_v2_integrations, lex_v2_incomplete = self._discover_lex_v2_integrations(
+                instance.instance_id
+            )
+            integrations.extend(lex_v2_integrations)
 
             # Analyze S3 bucket integrations (from instance storage config)
             s3_integrations = self._analyze_s3_integrations(instance.instance_id)
             integrations.extend(s3_integrations)
 
             instance.integrations = integrations
+            instance.integration_inventory_incomplete = lex_v2_incomplete
 
             self.logger.info(
                 f"Analyzed {len(integrations)} integrations for instance {instance.instance_id}"
@@ -93,6 +98,8 @@ class IntegrationAnalyzer(BaseAnalyzer):
             return instance
 
         except Exception as e:
+            instance.integrations = []
+            instance.integration_inventory_incomplete = True
             self.logger.error(
                 f"Failed to analyze integrations for instance {instance.instance_id}: {str(e)}"
             )
@@ -112,25 +119,23 @@ class IntegrationAnalyzer(BaseAnalyzer):
 
         try:
             # List Lambda functions associated with the Connect instance
-            response = self.call_api_resilient(
+            for page in self.paginate_api_resilient(
                 self.connect_client,
                 "list_lambda_functions",
                 "connect",
                 InstanceId=instance_id,
-            )
-            lambda_functions = response.get("LambdaFunctions", [])
-
-            for lambda_function in lambda_functions:
-                try:
-                    integration = self._analyze_lambda_function(instance_id, lambda_function)
-                    lambda_integrations.append(integration)
-                    self.logger.debug(f"Analyzed Lambda integration: {lambda_function}")
-                except Exception as e:
-                    self.logger.error(
-                        f"Failed to analyze Lambda function {lambda_function}: {str(e)}"
-                    )
-                    if not self.is_resource_not_found(e):
-                        raise
+            ):
+                for lambda_function in page.get("LambdaFunctions", []):
+                    try:
+                        integration = self._analyze_lambda_function(instance_id, lambda_function)
+                        lambda_integrations.append(integration)
+                        self.logger.debug(f"Analyzed Lambda integration: {lambda_function}")
+                    except Exception as e:
+                        self.logger.error(
+                            f"Failed to analyze Lambda function {lambda_function}: {str(e)}"
+                        )
+                        if not self.is_resource_not_found(e):
+                            raise
 
             return lambda_integrations
 
@@ -225,23 +230,23 @@ class IntegrationAnalyzer(BaseAnalyzer):
 
         try:
             # List Lex bots associated with the Connect instance
-            response = self.call_api_resilient(
+            for page in self.paginate_api_resilient(
                 self.connect_client,
                 "list_lex_bots",
                 "connect",
                 InstanceId=instance_id,
-            )
-            lex_bots = response.get("LexBots", [])
-
-            for lex_bot in lex_bots:
-                try:
-                    integration = self._analyze_lex_bot(instance_id, lex_bot)
-                    lex_integrations.append(integration)
-                    self.logger.debug(f"Analyzed Lex integration: {lex_bot.get('Name', 'Unknown')}")
-                except Exception as e:
-                    self.logger.error(f"Failed to analyze Lex bot {lex_bot}: {str(e)}")
-                    if not self.is_resource_not_found(e):
-                        raise
+            ):
+                for lex_bot in page.get("LexBots", []):
+                    try:
+                        integration = self._analyze_lex_bot(instance_id, lex_bot)
+                        lex_integrations.append(integration)
+                        self.logger.debug(
+                            f"Analyzed Lex integration: {lex_bot.get('Name', 'Unknown')}"
+                        )
+                    except Exception as e:
+                        self.logger.error(f"Failed to analyze Lex bot {lex_bot}: {str(e)}")
+                        if not self.is_resource_not_found(e):
+                            raise
 
             return lex_integrations
 
@@ -289,6 +294,33 @@ class IntegrationAnalyzer(BaseAnalyzer):
             resource_id=bot_name,
             configuration=configuration,
         )
+
+    def _discover_lex_v2_integrations(self, instance_id: str) -> tuple[list[Integration], bool]:
+        """Return associated Lex V2 aliases and whether any records lacked an alias ARN."""
+        aliases: dict[str, Integration] = {}
+        missing_alias_arns = 0
+        for page in self.paginate_api_resilient(
+            self.connect_client, "list_bots", "connect", InstanceId=instance_id, LexVersion="V2"
+        ):
+            for bot in page.get("LexBots", []):
+                alias_arn = (bot.get("LexV2Bot") or {}).get("AliasArn")
+                if not alias_arn:
+                    missing_alias_arns += 1
+                    continue
+                aliases[alias_arn] = Integration(
+                    integration_type="lex",
+                    resource_arn=alias_arn,
+                    resource_id=alias_arn.rsplit("/", 1)[-1],
+                    configuration={"lex_version": "V2"},
+                )
+        if missing_alias_arns:
+            self.logger.warning(
+                "connect:ListBots returned Lex V2 records without AliasArn. "
+                "Skipped %d record(s) for instance %s.",
+                missing_alias_arns,
+                instance_id,
+            )
+        return list(aliases.values()), bool(missing_alias_arns)
 
     def _get_lex_bot_details(self, bot_name: str, lex_region: str) -> Dict[str, Any]:
         """
@@ -344,44 +376,25 @@ class IntegrationAnalyzer(BaseAnalyzer):
         s3_integrations = []
 
         for resource_type in _STORAGE_RESOURCE_TYPES:
+            received_page = False
             try:
-                # NOTE: this is the *discovery* call — it lists every storage
-                # config of a given resource type without needing to know an
-                # AssociationId up front. describe_instance_storage_config
-                # (singular) requires an AssociationId as a required
-                # parameter and always raised here since none was ever
-                # supplied, so this integration discovery silently returned
-                # zero S3 integrations regardless of what was actually
-                # configured. list_instance_storage_configs is the correct
-                # discovery-shaped API for this use case.
-                response = self.aws_client_factory.list_instance_storage_configs_resilient(
-                    instance_id,
-                    resource_type,
-                )
+                for page in self.paginate_api_resilient(
+                    self.connect_client,
+                    "list_instance_storage_configs",
+                    "connect",
+                    InstanceId=instance_id,
+                    ResourceType=resource_type,
+                ):
+                    received_page = True
+                    for config in page.get("StorageConfigs", []):
+                        if config.get("StorageType") == "S3":
+                            s3_integrations.append(
+                                self._analyze_s3_storage_config(instance_id, config)
+                            )
             except Exception as e:
-                # Expected if the resource type has no storage config, or
-                # (rarely) if the API isn't available in this region.
-                self.logger.debug(
-                    f"No {resource_type} storage configuration found for "
-                    f"instance {instance_id}: {str(e)}"
-                )
-                if self.is_resource_not_found(e):
+                if not received_page and self.is_resource_not_found(e):
                     continue
                 raise
-
-            storage_configs = response.get("StorageConfigs", [])
-            for storage_config in storage_configs:
-                if storage_config.get("StorageType") == "S3":
-                    try:
-                        integration = self._analyze_s3_storage_config(instance_id, storage_config)
-                        s3_integrations.append(integration)
-                        self.logger.debug(
-                            f"Analyzed S3 integration ({resource_type}): "
-                            f"{storage_config.get('S3Config', {}).get('BucketName', 'Unknown')}"
-                        )
-                    except Exception as e:
-                        self.logger.error(f"Failed to analyze S3 storage config: {str(e)}")
-                        raise
 
         return s3_integrations
 
