@@ -17,6 +17,10 @@ All notable changes to this project are documented in this file.
 - ASFF uses the assessed Region's AWS partition and gives shared-resource
   findings instance-specific IDs. HTML JSON and CSV downloads follow the
   selected instance scope.
+- `cost-inefficient-001` no longer fails an instance for having more than
+  three integrations of one type. Lex V2 discovery records one integration per
+  associated alias, so ordinary Lex V2 setups tripped the threshold. Integration
+  counts remain in the finding evidence for context only.
 - Checkpoint writes are atomic in both engines. `--resume-assessment` reruns
   the full assessment with the checkpoint ID.
 

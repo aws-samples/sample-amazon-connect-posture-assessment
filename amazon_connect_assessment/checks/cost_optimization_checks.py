@@ -21,7 +21,7 @@ def _flow_inventory_enabled(context: CheckContext) -> bool:
 
 
 def _skipped_for_incomplete_configuration(
-    check: BaseCheck, context: CheckContext, *, include_integrations: bool = False
+    check: BaseCheck, context: CheckContext
 ) -> Finding | None:
     instance = context.instance
     incomplete = [
@@ -31,7 +31,6 @@ def _skipped_for_incomplete_configuration(
             ("routing profiles", instance.routing_profile_inventory_incomplete),
             ("security profiles", instance.security_profile_inventory_incomplete),
             ("contact flows", instance.contact_flow_inventory_incomplete),
-            ("integrations", include_integrations and instance.integration_inventory_incomplete),
         )
         if unavailable
     ]
@@ -410,9 +409,7 @@ class InefficientResourceAllocationCheck(BaseCheck):
         instance = context.instance
         if skipped := self.skipped_for_incomplete_user_inventory(context):
             return skipped
-        if skipped := _skipped_for_incomplete_configuration(
-            self, context, include_integrations=True
-        ):
+        if skipped := _skipped_for_incomplete_configuration(self, context):
             return skipped
         assignments = instance.user_routing_profile_ids
         user_count = len(assignments)
@@ -480,29 +477,27 @@ class InefficientResourceAllocationCheck(BaseCheck):
                         "Remove unused routing profiles or assign them to users"
                     )
 
-            # Check for integration efficiency
-            if len(instance.integrations) > 0:
-                evidence["integrations_count"] = len(instance.integrations)
-
-                # Group integrations by type
-                integration_types = {}
+            # NOTE: a prior version of this check failed any instance with
+            # more than three integrations of one type ("Multiple lex
+            # integrations may be inefficient"). That threshold had no
+            # defensible basis: Amazon Connect does not charge per associated
+            # Lambda function or Lex bot, and Lex V2 discovery records one
+            # integration per associated alias, so a single bot with prod,
+            # test, and dev aliases already approached the limit. Integration
+            # counts stay in evidence for context only and never change the
+            # verdict, so an incomplete integration inventory does not skip
+            # this check; it is flagged in evidence instead.
+            if instance.integrations:
+                integration_types: dict[str, int] = {}
                 for integration in instance.integrations:
-                    integration_type = integration.integration_type
-                    integration_types[integration_type] = (
-                        integration_types.get(integration_type, 0) + 1
+                    integration_types[integration.integration_type] = (
+                        integration_types.get(integration.integration_type, 0) + 1
                     )
-
+                evidence["integrations_count"] = len(instance.integrations)
                 evidence["integration_types"] = integration_types
-
-                # Check for excessive integrations of the same type
-                for integration_type, count in integration_types.items():
-                    if count > 3:  # More than 3 integrations of the same type
-                        inefficiency_issues.append(
-                            f"Multiple {integration_type} integrations ({count}) may be inefficient"
-                        )
-                        optimization_recommendations.append(
-                            f"Review and consolidate {integration_type} integrations"
-                        )
+            evidence[
+                "integration_inventory_complete"
+            ] = not instance.integration_inventory_incomplete
 
             # Check for component balance
             total_components = user_count + len(instance.queues) + len(instance.routing_profiles)

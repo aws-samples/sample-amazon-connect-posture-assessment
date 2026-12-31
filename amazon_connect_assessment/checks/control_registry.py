@@ -345,11 +345,11 @@ _CONTROLS = (
         Severity.MEDIUM,
         _M,
         _methodology(
-            "Unusual user, queue, routing-profile, integration, and flow ratios can reveal a configuration shape that needs operational explanation.",
+            "Unusual user, queue, routing-profile, and flow ratios can reveal a configuration shape that needs operational explanation.",
             "The executor applies local thresholds to the enriched instance collections and direct routing-profile IDs from paginated Connect SearchUsers results.",
             "The thresholds are not AWS limits or cost measurements, and incomplete discovery can distort every ratio.",
             "A failure is a solution-architecture review lead; it does not establish inefficiency or a billable waste condition.",
-            "Reconcile each ratio with queue membership, staffing, traffic, integration purpose, and the documented modular-flow design.",
+            "Reconcile each ratio with queue membership, staffing, traffic, and the documented modular-flow design.",
         ),
         _base_executor("cost_optimization_checks", "InefficientResourceAllocationCheck"),
         False,

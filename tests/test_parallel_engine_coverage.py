@@ -151,14 +151,8 @@ def test_empty_assessment_metadata_matches_across_engines(skip_flow_analysis):
             "security_profile_inventory_incomplete",
             "security profiles",
         ),
-        (
-            IntegrationAnalyzer,
-            "list_lambda_functions",
-            "integration_inventory_incomplete",
-            "integrations",
-        ),
     ],
-    ids=["security-profiles", "integrations"],
+    ids=["security-profiles"],
 )
 def test_failed_inventory_page_skips_cost_check_until_inventory_can_be_read(
     engine_type, analyzer_type, operation, flag, inventory
@@ -198,6 +192,37 @@ def test_failed_inventory_page_skips_cost_check_until_inventory_can_be_read(
     assert getattr(instance, flag) is False
     assert retry.execution_errors == []
     assert second_page.call_count == 2
+
+
+@pytest.mark.parametrize("engine_type", [AssessmentEngine, ParallelAssessmentEngine])
+def test_failed_integration_page_is_flagged_without_skipping_cost_check(engine_type):
+    # Integrations only feed cost-inefficient-001 evidence, never its verdict,
+    # so an incomplete integration inventory is reported rather than skipped.
+    instance = _make_instances(1)[0]
+    factory = _factory()
+    default_response = factory.call_api_with_resilience.return_value
+
+    def call_api(client, operation_name, service_name, **kwargs):
+        if operation_name == "list_lambda_functions":
+            if kwargs.get("NextToken") == "page-2":
+                raise RuntimeError("inventory page denied")
+            return {"NextToken": "page-2"}
+        return default_response
+
+    factory.call_api_with_resilience.side_effect = call_api
+    engine = engine_type(factory, config={"skip_flow_analysis": True})
+    engine.enable_checkpoints(False)
+    engine.add_analyzer(IntegrationAnalyzer(factory))
+    register_all_checks(engine.check_registry, check_ids={"cost-inefficient-001"})
+
+    with patch.object(engine, "discover_instances", return_value=[instance]):
+        result = engine.run_assessment()
+
+    (finding,) = result.findings
+    assert finding.status == CheckStatus.PASS
+    assert finding.evidence["integration_inventory_complete"] is False
+    assert instance.integration_inventory_incomplete is True
+    assert any("inventory page denied" in error for error in result.execution_errors)
 
 
 class TestParallelEngineRunAssessment:
