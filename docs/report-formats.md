@@ -145,7 +145,7 @@ JSON is the complete machine-readable result. Top-level fields are:
 | `findings` | Canonical control outcomes. |
 | `journey_map_entries` | Entry-point and flow diagram data for the HTML map, one entry per entry point on any channel, with `channel`, `entry_type`, `entry_identifier`, and `entry_label`. Identifiers are not masked: phone, SMS, and WhatsApp numbers and email addresses appear in full. `phone_number` is empty for non-phone entries, and phone entries also carry type, country code, and description. |
 | `journey_map_status` | Object with `reason` (slug), `message`, and `hint` explaining why the Journey Map is empty; `null` when entries exist or the map was not computed. The `incomplete_entry_discovery` reason indicates that an empty map cannot establish whether entry points exist. |
-| `journey_map_warnings` | Per-instance notices when channel entry discovery or contact flow inventory is incomplete. Each record has an `instance_id` and a `message`. Warnings can accompany a populated map. |
+| `journey_map_warnings` | Per-instance notices when channel entry discovery or contact flow inventory is incomplete, or a discovered entry cannot be displayed. Each record has an `instance_id` and a `message`. Warnings can accompany a populated map. |
 | `metadata` | Tool version and execution metadata. |
 | `execution_errors` | Errors retained while the assessment continued. |
 
@@ -259,8 +259,14 @@ baseline failure, `FAIL` leaves it persistent, and `NOT_APPLICABLE` marks it no
 longer applicable. A matching `SKIPPED` or `ERROR`, or a missing matching record,
 leaves the baseline failure unverified. A current failure without a matching
 baseline failure is new. Informational records are excluded. Records match by
-canonical control ID and instance, falling back to resource ID for older
-reports without `instance_id`. The diff accepts legacy control IDs.
+canonical control ID and instance. For each disposition, canonical control ID,
+and resource ID, `--diff` looks for instance IDs in both reports. When it finds
+exactly one distinct instance ID, it assigns every matching record without an
+`instance_id` to that instance for comparison. That lets a legacy failure match
+a current outcome on the same instance after the resource ID changes. When
+there are multiple known instances, unattributed baseline failures stay
+unverified. When neither report identifies an instance, records still match by
+resource ID. The diff accepts legacy control IDs.
 To produce the comparison, `--diff` always writes a current JSON report to the
 output directory, even when `json` is not in `--output-format`. The baseline
 must be a different file from every output in the current run.

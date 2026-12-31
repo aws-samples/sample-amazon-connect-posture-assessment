@@ -538,7 +538,7 @@ class TestConfigurationQuotaUtilization:
             list_phone_numbers_v2=ACCESS_DENIED,
         )
         finding = self._run(check_context, api)
-        assert finding.status is CheckStatus.PASS
+        assert finding.status is CheckStatus.SKIPPED
         assert "phone_numbers" in finding.evidence["unmeasured_resources"]
         assert "queues" in finding.evidence["measured"]
 
@@ -633,8 +633,25 @@ class TestConfigurationQuotaUtilization:
 
         finding = self._run(check_context, api)
 
+        assert finding.status is CheckStatus.SKIPPED
         assert "queues" not in finding.evidence["measured"]
         assert finding.evidence["unmeasured_reasons"]["queues"] == "collection_incomplete"
+
+    def test_measured_quota_breach_remains_a_failure_when_another_count_is_denied(
+        self, check_context
+    ):
+        _populate(check_context.instance, queues=210)
+        api = _Api(
+            **_quota_responses(),
+            list_users=_users(10),
+            list_phone_numbers_v2=ACCESS_DENIED,
+        )
+
+        finding = self._run(check_context, api)
+
+        assert finding.status is CheckStatus.FAIL
+        assert finding.evidence["measured"]["queues"]["utilization_pct"] == 84.0
+        assert "phone_numbers" in finding.evidence["unmeasured_resources"]
 
     def test_skips_when_quota_reads_denied(self, check_context):
         _populate(check_context.instance)

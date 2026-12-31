@@ -326,6 +326,37 @@ class TestPremiumFeaturesCostCheck:
 
 
 class TestSelfServiceContainmentCheck:
+    @pytest.mark.parametrize(
+        ("actions", "expected_status"),
+        [
+            ([], CheckStatus.SKIPPED),
+            ([build_action("a1", "DisconnectParticipant", {})], CheckStatus.SKIPPED),
+            ([build_action("a1", "TransferToQueue", {"QueueId": "q1"})], CheckStatus.FAIL),
+        ],
+    )
+    def test_unreadable_flow_is_excluded_from_coverage(
+        self, make_check_context, sample_connect_instance, actions, expected_status
+    ):
+        inst = _instance_with_flow(sample_connect_instance, {"Actions": 42})
+        if actions:
+            inst.contact_flows.append(
+                ContactFlow(
+                    id="readable",
+                    arn="arn:...:flow/readable",
+                    name="Readable flow",
+                    type="CONTACT_FLOW",
+                    state="ACTIVE",
+                    content=build_contact_flow(actions),
+                )
+            )
+
+        finding = SelfServiceContainmentCheck().execute(make_check_context(instance=inst))
+
+        assert finding.status is expected_status
+        assert finding.evidence["flows_analyzed"] == int(bool(actions))
+        assert finding.evidence["flows_unanalyzed"] == 1
+        assert finding.evidence["analysis_complete"] is False
+
     def test_direct_queue_no_automation_fails(self, make_check_context, sample_connect_instance):
         flow = build_contact_flow([build_action("a1", "TransferToQueue", {"QueueId": "q1"})])
         inst = _instance_with_flow(sample_connect_instance, flow)
@@ -394,6 +425,23 @@ class TestQueueWaitTimeCheck:
         finding = QueueWaitTimeCheck().execute(make_check_context(instance=inst))
         assert finding.status == CheckStatus.PASS
 
+    def test_queue_callback_review_skips_a_flow_with_an_unreadable_entry(
+        self, make_check_context, sample_connect_instance
+    ):
+        flow = build_contact_flow(
+            [
+                build_action("a1", "CreateCallbackContact", {}, next_action="a2"),
+                build_action("a2", "TransferContactToQueue", {"QueueId": "q1"}),
+            ]
+        )
+        flow["StartAction"] = "missing"
+        inst = _instance_with_flow(sample_connect_instance, flow)
+
+        finding = QueueWaitTimeCheck().execute(make_check_context(instance=inst))
+
+        assert finding.status == CheckStatus.SKIPPED
+        assert finding.evidence["flows_unanalyzed"] == 1
+
     def test_setting_callback_number_without_creating_callback_requires_review(
         self, make_check_context, sample_connect_instance
     ):
@@ -435,6 +483,34 @@ class TestRepeatContactFCRCheck:
 
 
 class TestIVRToAgentDataContinuityCheck:
+    @pytest.mark.parametrize("start_action", [None, "missing"])
+    def test_skips_when_flow_has_no_valid_start_action(
+        self, make_check_context, sample_connect_instance, start_action
+    ):
+        flow = build_contact_flow([build_action("a1", "TransferToQueue", {"QueueId": "q1"})])
+        if start_action is None:
+            del flow["StartAction"]
+        else:
+            flow["StartAction"] = start_action
+        inst = _instance_with_flow(sample_connect_instance, flow)
+
+        finding = IVRToAgentDataContinuityCheck().execute(make_check_context(instance=inst))
+
+        assert finding.status is CheckStatus.SKIPPED
+        assert finding.evidence["flows_analyzed"] == 0
+        assert finding.evidence["flows_unanalyzed"] == 1
+
+    def test_skips_when_flow_contents_are_unavailable(
+        self, make_check_context, sample_connect_instance
+    ):
+        inst = _instance_with_flow(sample_connect_instance, {})
+
+        finding = IVRToAgentDataContinuityCheck().execute(make_check_context(instance=inst))
+
+        assert finding.status == CheckStatus.SKIPPED
+        assert finding.evidence["flows_analyzed"] == 0
+        assert finding.evidence["flows_unanalyzed"] == 1
+
     def test_inputs_not_persisted_fails(self, make_check_context, sample_connect_instance):
         flow = build_contact_flow(
             [

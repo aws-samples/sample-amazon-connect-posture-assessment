@@ -81,24 +81,24 @@ def _canonical_check_id(check_id: Any) -> str:
         return normalized
 
 
-def _legacy_key(finding: Dict[str, Any]) -> str:
-    return f"{_canonical_check_id(finding.get('check_id'))}::{finding.get('resource_id', '')}"
+def _disposition(finding: Dict[str, Any]) -> str:
+    return str(finding.get("disposition") or "control").lower()
 
 
-def _finding_key(finding: Dict[str, Any]) -> str:
-    """Match canonical controls by instance, falling back to legacy resource identity."""
-    identity = finding.get("instance_id") or finding.get("resource_id", "")
-    return f"{_canonical_check_id(finding.get('check_id'))}::{identity}"
-
-
-def _legacy_identity_keys(*finding_lists: List[Dict[str, Any]]) -> set[str]:
-    """Resource-identity keys of records that carry no instance_id (older reports)."""
-    return {
-        _legacy_key(f)
-        for findings in finding_lists
-        for f in findings
-        if isinstance(f, dict) and not f.get("instance_id")
-    }
+def _instances_by_resource(
+    *finding_lists: List[Dict[str, Any]],
+) -> Dict[tuple[str, str, str], set[str]]:
+    instances: Dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    for findings in finding_lists:
+        for finding in findings:
+            if isinstance(finding, dict) and finding.get("instance_id"):
+                key = (
+                    _disposition(finding),
+                    _canonical_check_id(finding.get("check_id")),
+                    str(finding.get("resource_id", "")),
+                )
+                instances[key].add(str(finding["instance_id"]))
+    return instances
 
 
 def load_findings_from_json(filepath: str) -> List[Dict[str, Any]]:
@@ -125,22 +125,32 @@ def load_findings_from_json(filepath: str) -> List[Dict[str, Any]]:
     return valid
 
 
+_FindingGroups = Dict[tuple[str, str, str], Dict[str, List[Dict[str, Any]]]]
+
+
 def _group_by_identity_and_status(
     findings: List[Dict[str, Any]],
     disposition: str,
-    legacy_keys: set[str],
-) -> Dict[str, Dict[str, List[Dict[str, Any]]]]:
-    groups: Dict[str, Dict[str, List[Dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
+    resource_instances: Dict[tuple[str, str, str], set[str]],
+    report: str,
+) -> _FindingGroups:
+    groups: _FindingGroups = defaultdict(lambda: defaultdict(list))
     for finding in findings:
-        if not isinstance(finding, dict):
-            continue
-        finding_disposition = str(finding.get("disposition") or "control").lower()
-        if finding_disposition != disposition:
+        if not isinstance(finding, dict) or _disposition(finding) != disposition:
             continue
         status = str(finding.get("status") or "").lower()
-        # Older reports identify the assessment subject by resource alone.
-        legacy_key = _legacy_key(finding)
-        key = legacy_key if legacy_key in legacy_keys else _finding_key(finding)
+        check_id = _canonical_check_id(finding.get("check_id"))
+        instance_id = finding.get("instance_id")
+        if instance_id:
+            key = (check_id, "instance", str(instance_id))
+        else:
+            resource_id = str(finding.get("resource_id", ""))
+            candidates = resource_instances.get((disposition, check_id, resource_id), set())
+            if len(candidates) == 1:
+                key = (check_id, "instance", next(iter(candidates)))
+            else:
+                # An ambiguous record cannot verify an outcome in the other report.
+                key = (check_id, report if candidates else "resource", resource_id)
         groups[key][status].append(finding)
     return groups
 
@@ -157,8 +167,8 @@ class _FindingChanges:
 
 
 def _compare_groups(
-    baseline_groups: Dict[str, Dict[str, List[Dict[str, Any]]]],
-    current_groups: Dict[str, Dict[str, List[Dict[str, Any]]]],
+    baseline_groups: _FindingGroups,
+    current_groups: _FindingGroups,
 ) -> _FindingChanges:
     changes = _FindingChanges()
     for key in sorted(set(baseline_groups) | set(current_groups)):
@@ -187,14 +197,18 @@ def compute_diff(
     current_findings: List[Dict[str, Any]],
 ) -> DiffResult:
     """Compare confirmed failed controls and review candidates independently."""
-    legacy = _legacy_identity_keys(baseline_findings, current_findings)
+    resource_instances = _instances_by_resource(baseline_findings, current_findings)
     controls = _compare_groups(
-        _group_by_identity_and_status(baseline_findings, "control", legacy),
-        _group_by_identity_and_status(current_findings, "control", legacy),
+        _group_by_identity_and_status(baseline_findings, "control", resource_instances, "baseline"),
+        _group_by_identity_and_status(current_findings, "control", resource_instances, "current"),
     )
     reviews = _compare_groups(
-        _group_by_identity_and_status(baseline_findings, "manual_review", legacy),
-        _group_by_identity_and_status(current_findings, "manual_review", legacy),
+        _group_by_identity_and_status(
+            baseline_findings, "manual_review", resource_instances, "baseline"
+        ),
+        _group_by_identity_and_status(
+            current_findings, "manual_review", resource_instances, "current"
+        ),
     )
 
     return DiffResult(

@@ -168,6 +168,40 @@ def test_baseline_without_instance_id_matches_current_by_resource_identity():
     assert (len(diff.resolved), len(diff.new), len(diff.persistent)) == (0, 0, 1)
 
 
+def test_legacy_record_cannot_merge_two_instances_that_share_a_resource():
+    shared_role = "arn:aws:iam::123456789012:role/shared"
+    baseline = [
+        _finding("check-a", shared_role, "known failure", instance_id="a"),
+        _finding("check-a", shared_role, "unattributed historical failure"),
+    ]
+    current = [
+        _finding("check-a", shared_role, "unreadable", instance_id="a", status="SKIPPED"),
+        _finding("check-a", shared_role, "passed", instance_id="b", status="PASS"),
+    ]
+
+    diff = compute_diff(baseline, current)
+
+    assert diff.resolved == []
+    assert len(diff.unverified) == 2
+    assert all(finding in diff.unverified for finding in baseline)
+
+
+def test_legacy_records_join_instance_when_only_baseline_attributes_the_resource():
+    old_role = "arn:aws:iam::123456789012:role/old"
+    new_role = "arn:aws:iam::123456789012:role/new"
+    legacy = _finding("check-a", old_role, "legacy failure")
+    baseline = [
+        legacy,
+        _finding("check-a", old_role, "attributed", instance_id="a", status="SKIPPED"),
+    ]
+    current = [_finding("check-a", new_role, "replacement", instance_id="a", status="PASS")]
+
+    diff = compute_diff(baseline, current)
+
+    assert diff.resolved == [legacy]
+    assert diff.unverified == []
+
+
 def test_baseline_without_disposition_defaults_to_control():
     baseline = [_finding("ops-logging-001", "res-1", "old")]
     baseline[0]["disposition"] = None

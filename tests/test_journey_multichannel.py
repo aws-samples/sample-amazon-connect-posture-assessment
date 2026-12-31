@@ -700,7 +700,7 @@ class TestHtmlMapTargets:
         engine = self._engine()
         engine.aws_client_factory = _factory(traffic=[])
         engine.config = {}
-        engine._parse_journey_flows = lambda instance, parser: (_flows(), [])
+        engine._parse_journey_flows = MagicMock(return_value=(_flows(), []))
         instance = MagicMock(instance_id=IID, instance_arn=INSTANCE_ARN, display_name="x")
         targets, _, _, _ = engine._journey_map_targets(instance, [], {})
         assert ("CHAT", "SMS") in [(t["channel"], t["entry_type"]) for t in targets]

@@ -139,9 +139,18 @@ finding's JSON evidence for the affected flow IDs. The analyzer can log
 affected flow content and rerun the assessment.
 
 `Skipped: contact flow content could not be parsed for callback review.` means
-the Queue Callback Availability Review encountered unreadable flow content.
-Review the `flows_unanalyzed` count and verify that the instance's flows return
-valid content from `DescribeContactFlow` before rerunning.
+the Queue Callback Availability Review encountered unreadable flow content or
+could not identify a valid start action. Review the `flows_unanalyzed` count
+and verify the content and `StartAction` returned by `DescribeContactFlow`
+before rerunning.
+
+### Configuration counts could not be verified
+
+`Skipped: measured configuration quotas have headroom, but some configuration
+counts could not be verified.` means the assessment could compare some
+counts against their quota, but at least one inventory or count was incomplete.
+Check `unmeasured_reasons` in the finding evidence for the affected resource
+and the collection gap.
 
 ### Lambda function targets could not be resolved
 
@@ -356,8 +365,9 @@ the browser console for a visible report-data schema or bundle error.
 ### Customer Journey Map reports incomplete coverage
 
 The **Incomplete journey map coverage** notice names the affected instance and
-identifies a failed voice lookup, channel discovery gap, or incomplete flow
-inventory. The report still displays available entries. If access was denied,
+identifies a failed voice lookup, channel discovery gap, incomplete flow
+inventory, or discovered entries the map could not display. The report still
+displays available entries. If access was denied,
 check the named Connect permission on the assessing role and rerun the assessment.
 If the map reports `incomplete_flow_inventory`, inspect the assessment errors
 for the failed inventory request before retrying.

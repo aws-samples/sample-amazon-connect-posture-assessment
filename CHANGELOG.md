@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+- Checks report `SKIPPED` when missing inventory, unreadable flow content, or
+  unavailable quota evidence prevents evaluation. Proven failures still appear
+  when the check has enough evidence to confirm them.
+- Customer journey maps show voice, SMS, WhatsApp, email, and observed entry
+  points with per-instance coverage warnings. Journey scoring follows callback
+  continuations, queue fallback paths, and resumable external transfers.
+- `--diff` requires a matching current `PASS` to resolve a baseline failure
+  and protects the baseline from being overwritten by a report. For older
+  findings without instance IDs, it infers an instance when both reports
+  together identify exactly one for the same control, disposition, and resource.
+- ASFF uses the assessed Region's AWS partition and gives shared-resource
+  findings instance-specific IDs. HTML JSON and CSV downloads follow the
+  selected instance scope.
+- Checkpoint writes are atomic in both engines. `--resume-assessment` reruns
+  the full assessment with the checkpoint ID.
+
 ## 1.0.0 - 2026-12-28
 
 ### Security

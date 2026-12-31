@@ -10,7 +10,7 @@ from .base import BaseCheck, CheckContext
 _PARSER = ContactFlowParser()
 
 
-def parse_flow(flow: ContactFlow) -> ContactFlowGraph | None:
+def parse_flow(flow: ContactFlow, *, require_entry: bool = False) -> ContactFlowGraph | None:
     content = flow.content
     if not isinstance(content, dict):
         return None
@@ -28,6 +28,10 @@ def parse_flow(flow: ContactFlow) -> ContactFlowGraph | None:
         or not action.action_type
         or not isinstance(action.parameters, dict)
         for action in graph.actions.values()
+    ):
+        return None
+    if require_entry and (
+        not isinstance(graph.entry_point_id, str) or graph.entry_point_id not in graph.actions
     ):
         return None
     return graph
@@ -54,8 +58,8 @@ class FlowParseCoverage:
     flows_analyzed: int = 0
     unanalyzed_flows: list[dict[str, str]] = field(default_factory=list)
 
-    def parse(self, flow: ContactFlow) -> ContactFlowGraph | None:
-        graph = parse_flow(flow)
+    def parse(self, flow: ContactFlow, *, require_entry: bool = False) -> ContactFlowGraph | None:
+        graph = parse_flow(flow, require_entry=require_entry)
         if graph is None:
             reason = "flow content parse failed" if flow.content else "flow content unavailable"
             self.unanalyzed_flows.append({"flow": flow.name, "flow_id": flow.id, "reason": reason})

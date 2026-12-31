@@ -335,6 +335,51 @@ def _multichannel_engine(
 
 
 class TestPhoneToFlowMapping:
+    def test_map_omits_flow_with_an_invalid_start_action(self):
+        phone = _phone("+18005551212")
+        engine = _multichannel_engine(
+            list_numbers={"ListPhoneNumbersSummaryList": [phone]},
+            associations={"VOICE_PHONE_NUMBER": [_flow_association(phone, "flow-ivr")]},
+        )
+        instance = _instance()
+        instance.contact_flows[0].content = {**FLOW_IVR_CONTENT, "StartAction": "missing"}
+
+        entries, status, warnings = engine._compute_journey_map([instance])
+
+        assert entries == []
+        assert status["reason"] == "no_renderable_flows"
+        assert any("The map displayed 0 of 1 discovered entry" in w["message"] for w in warnings)
+
+    def test_populated_map_warns_when_a_discovered_entry_cannot_be_rendered(self, monkeypatch):
+        p1 = _phone("+18005551212")
+        p2 = _phone("+18885550000")
+        engine = _multichannel_engine(
+            list_numbers={"ListPhoneNumbersSummaryList": [p1, p2]},
+            associations={
+                "VOICE_PHONE_NUMBER": [
+                    _flow_association(p1, "flow-ivr"),
+                    _flow_association(p2, "flow-sales"),
+                ]
+            },
+        )
+
+        def enrich(graph, *_args):
+            if graph.flow_id == "flow-sales":
+                raise ValueError("could not prepare the Sales diagram")
+
+        monkeypatch.setattr(engine, "_enrich_journey_resource_details", enrich)
+
+        entries, status, warnings = engine._compute_journey_map([_instance()])
+
+        assert [entry["flow_id"] for entry in entries] == ["flow-ivr"]
+        assert status is None
+        assert warnings == [
+            {
+                "instance_id": "iid-1",
+                "message": "The map displayed 1 of 2 discovered entry points for 'test-cc' (iid-1).",
+            }
+        ]
+
     def test_flow_bound_numbers_produce_entries(self):
         p1 = _phone("+18005551212", description="Main")
         p2 = _phone("+18885550000", ptype="TOLL_FREE")

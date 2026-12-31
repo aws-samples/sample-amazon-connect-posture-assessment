@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence,
 from .analyzers import BaseAnalyzer
 from .aws_client_factory import AWSClientFactory
 from .checks import CheckContext, CheckRegistry
+from .checks.flow_content import parse_flow
 from .checks.mvp_remediation_enricher import enrich_finding
 from .models import (
     AssessmentMetadata,
@@ -666,13 +667,11 @@ class AssessmentEngine:
         from . import journey
         from .journey.journey_scorer import generate_journey_findings
         from .journey.models import JourneyMapResult
-        from .parsers import ContactFlowParser
 
-        parser = ContactFlowParser()
         findings: List[Finding] = []
 
         for instance in instances:
-            parsed_flows, unusable_flow_ids = self._parse_journey_flows(instance, parser)
+            parsed_flows, unusable_flow_ids = self._parse_journey_flows(instance)
             inventory_incomplete = instance.contact_flow_inventory_incomplete
 
             if not parsed_flows:
@@ -973,7 +972,8 @@ class AssessmentEngine:
             *why* the map is empty, in plain English (matching the
             Batch 3 empty-state pattern).
 
-          * ``warnings`` — per-instance notices when discovery is incomplete.
+          * ``warnings`` — per-instance notices when discovery is incomplete
+            or a discovered entry cannot be displayed.
 
         Fail-open: no error inside this method fails the assessment.
         Config knob: ``skip_flow_analysis`` skips the whole section.
@@ -1026,9 +1026,7 @@ class AssessmentEngine:
         # lean and let unit tests that never invoke this method run
         # without the renderer/parser dependencies loaded.
         from .journey.renderer import flow_to_diagram_artifacts
-        from .parsers import ContactFlowParser
 
-        parser = ContactFlowParser()
         entries: List[Dict[str, Any]] = []
         warnings: List[Dict[str, str]] = []
 
@@ -1107,11 +1105,7 @@ class AssessmentEngine:
                 coverage_messages.append(
                     f"The contact flow inventory for {instance.display_name} could not be read completely."
                 )
-            if coverage_messages:
-                warnings.append(
-                    {"instance_id": instance.instance_id, "message": " ".join(coverage_messages)}
-                )
-
+            previous_entry_count = len(entries)
             for target in targets:
                 flow_id = target["flow_id"]
                 flow = flow_by_id.get(flow_id)
@@ -1124,8 +1118,16 @@ class AssessmentEngine:
                     continue
 
                 if flow_id not in rendered:
+                    rendered[flow_id] = None
                     try:
-                        graph = parser.parse(flow.content)
+                        graph = parse_flow(flow, require_entry=True)
+                        if graph is None:
+                            self.logger.debug(
+                                "Skipping journey-map diagram for unusable flow %s (%s)",
+                                flow_id,
+                                flow.name,
+                            )
+                            continue
                         # See _compute_journey_findings for why this
                         # backfill is needed — Content never carries
                         # Identifier/Name, so the parser can't set these
@@ -1142,16 +1144,6 @@ class AssessmentEngine:
                             q_assistant_cache,
                             queue_cache,
                         )
-                        if graph.action_count == 0:
-                            # AWS-provided template flows sometimes
-                            # ship with an empty Actions array; skip
-                            # rather than render an empty diagram.
-                            self.logger.debug(
-                                "Skipping journey-map diagram for %s (%s): graph has no actions",
-                                flow_id,
-                                flow.name,
-                            )
-                            continue
                         rendered[flow_id] = flow_to_diagram_artifacts(graph)
                     except Exception as e:  # noqa: BLE001
                         self.logger.warning(
@@ -1162,10 +1154,9 @@ class AssessmentEngine:
                         )
                         continue
 
-                if flow_id not in rendered:
-                    continue
-
                 artifacts = rendered[flow_id]
+                if artifacts is None:
+                    continue
                 is_phone = target["entry_type"] in _PHONE_ENTRY_TYPES
                 entry = {
                     "instance_id": instance.instance_id,
@@ -1188,6 +1179,17 @@ class AssessmentEngine:
                     "exports": artifacts.export_payload(),
                 }
                 entries.append(entry)
+
+            displayed_count = len(entries) - previous_entry_count
+            if displayed_count < len(targets):
+                coverage_messages.append(
+                    f"The map displayed {displayed_count} of {len(targets)} discovered entry "
+                    f"points for {instance.display_name}."
+                )
+            if coverage_messages:
+                warnings.append(
+                    {"instance_id": instance.instance_id, "message": " ".join(coverage_messages)}
+                )
 
         # Deterministic order: instance name, channel, entry type, identifier.
         entries.sort(
@@ -1215,45 +1217,26 @@ class AssessmentEngine:
         return entries, status, warnings
 
     def _parse_journey_flows(
-        self, instance: ConnectInstance, parser: Any
-    ) -> Tuple[Dict[str, Any], List[str]]:
+        self, instance: ConnectInstance
+    ) -> Tuple[Dict[str, ContactFlowGraph], List[str]]:
         """Parse an instance's flows for journey mapping.
 
         Returns ``(parsed_flows, unusable_flow_ids)``. Shared by journey findings
         and the HTML journey map so both see the same flow graphs.
         """
-        parsed_flows: Dict[str, Any] = {}
+        parsed_flows: Dict[str, ContactFlowGraph] = {}
         unusable_flow_ids: List[str] = []
         for flow in instance.contact_flows:
-            if not flow.content:
+            graph = parse_flow(flow, require_entry=True)
+            if graph is None:
                 unusable_flow_ids.append(flow.id)
                 continue
-            try:
-                graph = parser.parse(flow.content)
-                if (
-                    not graph.actions
-                    or not graph.entry_point_id
-                    or graph.entry_point_id not in graph.actions
-                ):
-                    unusable_flow_ids.append(flow.id)
-                    continue
-                # Content never carries Identifier/Name/Type — they live on the
-                # outer ContactFlow object. Without the backfill every flow
-                # collapses onto the same "::action_id" super-graph key, and
-                # entry discovery cannot tell entry-capable flows from
-                # queue/whisper flows.
-                graph.flow_id = flow.id
-                graph.flow_name = flow.name
-                graph.flow_type = flow.type or ""
-                parsed_flows[flow.id] = graph
-            except Exception as e:  # noqa: BLE001
-                unusable_flow_ids.append(flow.id)
-                self.logger.debug(
-                    "Journey mapping: skipping unparseable flow %s (%s): %s",
-                    flow.id,
-                    flow.name,
-                    e,
-                )
+            # Only the outer Connect flow record provides the identity and type
+            # needed for entry discovery and the combined graph's node keys.
+            graph.flow_id = flow.id
+            graph.flow_name = flow.name
+            graph.flow_type = flow.type or ""
+            parsed_flows[flow.id] = graph
         return parsed_flows, unusable_flow_ids
 
     def _journey_map_targets(
@@ -1320,9 +1303,8 @@ class AssessmentEngine:
             return cache[instance.instance_id]
         try:
             from .journey.topology import discover_entry_points
-            from .parsers import ContactFlowParser
 
-            parsed_flows, _ = self._parse_journey_flows(instance, ContactFlowParser())
+            parsed_flows, _ = self._parse_journey_flows(instance)
             discovery = discover_entry_points(
                 instance.instance_id,
                 instance.instance_arn,

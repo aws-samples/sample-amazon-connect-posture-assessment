@@ -849,6 +849,17 @@ class ConfigurationQuotaUtilizationCheck(BaseCheck):
         }
 
         if not breaches:
+            if any(reason != "collection_empty" for reason in unmeasured.values()):
+                return self.create_finding(
+                    status=CheckStatus.SKIPPED,
+                    resource_id=instance.instance_id,
+                    resource_type="ConnectInstance",
+                    description=(
+                        "Skipped: measured configuration quotas have headroom, but some "
+                        "configuration counts could not be verified."
+                    ),
+                    evidence=evidence,
+                )
             worst = max(measured.values(), key=lambda data: data["utilization_pct"])
             return self.create_finding(
                 status=CheckStatus.PASS,

@@ -62,7 +62,7 @@ _RETURNING_CALLER_HINTS = (
 
 
 class SelfServiceContainmentCheck(BaseCheck):
-    """Analyze self-service vs. agent-routed paths in flows (Req 28)."""
+    """Legacy per-flow analysis of self-service and agent routing for direct callers."""
 
     def __init__(self):
         super().__init__(
@@ -80,9 +80,10 @@ class SelfServiceContainmentCheck(BaseCheck):
     def execute(self, context: CheckContext):
         instance = context.instance
         zero_containment_flows = []
+        coverage = FlowParseCoverage()
 
         for flow in instance.contact_flows:
-            graph = parse_flow(flow)
+            graph = coverage.parse(flow, require_entry=True)
             if not graph:
                 continue
             has_self_service = any(
@@ -100,7 +101,7 @@ class SelfServiceContainmentCheck(BaseCheck):
                 )
 
         evidence = {
-            "flows_analyzed": len(instance.contact_flows),
+            **coverage.evidence(),
             "zero_containment_count": len(zero_containment_flows),
         }
 
@@ -120,7 +121,7 @@ class SelfServiceContainmentCheck(BaseCheck):
                 description=(
                     f"**{len(zero_containment_flows)} flow(s) route directly "
                     "to agents without a detected self-service step:** "
-                    f"{flow_names}{more_note}.\n\n"
+                    f"{flow_names}{more_note}.{coverage.note()}\n\n"
                     "The evidence records an industry-average agent-handled "
                     f"cost of ${AGENT_HANDLED_COST_AVG:.2f} per contact as a "
                     "prioritization reference, not a measured saving. Connect "
@@ -151,6 +152,9 @@ class SelfServiceContainmentCheck(BaseCheck):
                     applies_if="call volume justifies automation investment.",
                 ),
             )
+
+        if coverage.unanalyzed_flows:
+            return coverage.skipped_finding(self, context, evidence)
 
         return self.create_finding(
             status=CheckStatus.PASS,
@@ -183,7 +187,7 @@ class QueueWaitTimeCheck(BaseCheck):
         queue_routing_flows = 0
 
         for flow in instance.contact_flows:
-            graph = parse_flow(flow)
+            graph = parse_flow(flow, require_entry=True)
             if not graph:
                 continue
             flows_analyzed += 1
@@ -450,9 +454,10 @@ class IVRToAgentDataContinuityCheck(BaseCheck):
     def execute(self, context: CheckContext):
         instance = context.instance
         flagged_flows = []
+        coverage = FlowParseCoverage()
 
         for flow in instance.contact_flows:
-            graph = parse_flow(flow)
+            graph = coverage.parse(flow, require_entry=True)
             if not graph:
                 continue
 
@@ -482,7 +487,7 @@ class IVRToAgentDataContinuityCheck(BaseCheck):
                 )
 
         evidence = {
-            "flows_analyzed": len(instance.contact_flows),
+            **coverage.evidence(),
             "flagged_count": len(flagged_flows),
         }
 
@@ -522,7 +527,7 @@ class IVRToAgentDataContinuityCheck(BaseCheck):
                     "duration — multiplied across every call that reaches "
                     "an agent through one of these flows, that's a "
                     "recurring, measurable increase in average handle time.\n\n"
-                    f"**Flagged flow(s):**\n\n{chr(10).join(flow_lines)}{more_note}"
+                    f"**Flagged flow(s):**\n\n{chr(10).join(flow_lines)}{more_note}{coverage.note()}"
                 ),
                 evidence=evidence,
                 structured_remediation=Remediation(
@@ -548,11 +553,14 @@ class IVRToAgentDataContinuityCheck(BaseCheck):
                 ),
             )
 
+        if coverage.unanalyzed_flows:
+            return coverage.skipped_finding(self, context, evidence)
+
         return self.create_finding(
             status=CheckStatus.PASS,
             resource_id=instance.instance_id,
             resource_type="ContactFlow",
-            description="IVR-collected data is persisted before agent transfer.",
+            description="No IVR data continuity candidates were found in the parsed flows.",
             evidence=evidence,
         )
 

@@ -240,7 +240,9 @@ which made a Connect-managed instance with no MFA anywhere read as reassurance.
 Configuration quota utilization compares standard queues with the named
 instance queue quota. It treats `Flows per instance` and `Contact flows per
 instance` as names for the same quota and applies any instance-specific limit.
-It reports headroom only for measured resources.
+It reports headroom only for measured resources. If any count is incomplete,
+it returns `SKIPPED` when the measured resources have headroom and `FAIL`
+when a measured resource reaches the warning threshold.
 Unexpected user or phone-number count failures produce an `ERROR` finding
 with the AWS error code when available. An access denial leaves the affected
 count unmeasured.
@@ -276,8 +278,14 @@ checks use user counts and routing-profile assignments and report aggregate
 evidence. They are skipped if the user inventory cannot be read completely.
 
 Queue Callback Availability Review records any callback gaps found in readable
-flows. Without a detected gap, unreadable flow content yields `SKIPPED`. A
-complete review with no reachable queue transfers yields `NOT_APPLICABLE`.
+flows with a valid start action. Without a detected gap, unreadable flow content
+or a missing or invalid start action yields `SKIPPED`. A complete review with
+no reachable queue transfers yields `NOT_APPLICABLE`.
+
+IVR-to-Agent Data Continuity records how many flows could be analyzed. It
+reports candidates found in readable flows with a valid start action. If any
+flow is unreadable or lacks a valid start action and no candidate was found,
+the result is `SKIPPED`.
 
 `cost-occupancy-001` and `cost-acw-001` return informational `SKIPPED`
 outcomes because the assessment leaves these measurements to a separate
