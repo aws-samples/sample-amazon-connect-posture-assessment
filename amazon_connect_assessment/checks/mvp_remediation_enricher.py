@@ -194,8 +194,8 @@ def _inefficient(f: Finding) -> Remediation:
             RemediationStep(
                 order=1,
                 instruction=(
-                    "Balance user-to-queue ratios. Assign routing profiles "
-                    "to unassigned users. Remove unused integrations."
+                    "Assign routing profiles to unassigned users. Remove "
+                    "routing profiles no user is assigned to, or assign them."
                 ),
             ),
         ],

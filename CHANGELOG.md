@@ -21,6 +21,11 @@ All notable changes to this project are documented in this file.
   three integrations of one type. Lex V2 discovery records one integration per
   associated alias, so ordinary Lex V2 setups tripped the threshold. Integration
   counts remain in the finding evidence for context only.
+- `cost-inefficient-001` no longer fails on users per queue (more than 10 or
+  fewer than 0.5) or on contact flow count, and `cost-oversized-001` no longer
+  fails when more than 10 users share one queue. These rules had no basis, and
+  they started failing ordinary instances once queue discovery stopped
+  counting per-agent queues. The user-to-queue ratio remains in evidence.
 - Checkpoint writes are atomic in both engines. `--resume-assessment` reruns
   the full assessment with the checkpoint ID.
 

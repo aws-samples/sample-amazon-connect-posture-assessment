@@ -279,3 +279,41 @@ class TestInefficientCheckOriginal:
         )
         assert f.status == CheckStatus.PASS
         assert f.evidence["integration_inventory_complete"] is False
+
+
+def _standard_queue_instance(instance, users, queues, flows):
+    instance.users = [
+        User(id=f"u{i}", arn="a", username=f"u{i}", routing_profile_id="rp1") for i in range(users)
+    ]
+    instance.routing_profiles = [RoutingProfile(id="rp1", arn="a", name="RP")]
+    instance.queues = [Queue(id=f"q{i}", arn="a", name=f"Q{i}") for i in range(queues)]
+    instance.contact_flows = [
+        ContactFlow(id=f"f{i}", arn="a", name=f"F{i}", type="CONTACT_FLOW", state="ACTIVE")
+        for i in range(flows)
+    ]
+    instance.integrations = []
+    return instance
+
+
+@pytest.mark.parametrize(
+    ("users", "queues", "flows", "check_oversized"),
+    # skills-queues skips the oversized assertion: 25 queues on one routing
+    # profile still trips its retained queue-to-routing-profile ratio.
+    [(25, 2, 10, True), (25, 2, 60, True), (11, 1, 10, True), (10, 25, 10, False)],
+    ids=["many-users-few-queues", "many-modular-flows", "one-shared-queue", "skills-queues"],
+)
+def test_standard_queue_ratios_do_not_fail_cost_checks(
+    make_check_context, sample_connect_instance, users, queues, flows, check_oversized
+):
+    # Regression: STANDARD-only queue discovery exposed headcount-per-queue
+    # and flow-count thresholds that failed ordinary, fully assigned instances.
+    instance = _standard_queue_instance(sample_connect_instance, users, queues, flows)
+    context = make_check_context(instance=instance)
+
+    inefficient = InefficientResourceAllocationCheck().execute(context)
+    oversized = OversizedConfigurationCheck().execute(context)
+
+    assert inefficient.status == CheckStatus.PASS, inefficient.description
+    if check_oversized:
+        assert oversized.status == CheckStatus.PASS, oversized.description
+    assert inefficient.evidence["user_to_queue_ratio"] == users / queues

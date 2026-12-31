@@ -237,7 +237,7 @@ class OversizedConfigurationCheck(BaseCheck):
                 "cost-savings estimate — worth a look for maintainability, "
                 "not because it's adding to your bill."
             ),
-            remediation_template="Right-size your Connect configuration for administrative clarity: 1) Consolidate security profiles with overlapping permissions, 2) Consolidate routing profiles with similar configurations, 3) Review queue necessity relative to routing profiles, 4) Review whether all users are necessary given the queue count. None of this reduces your Amazon Connect bill directly (there is no per-resource charge for these) — it reduces administrative overhead.",
+            remediation_template="Right-size your Connect configuration for administrative clarity: 1) Consolidate security profiles with overlapping permissions, 2) Consolidate routing profiles with similar configurations, 3) Review queue necessity relative to routing profiles. None of this reduces your Amazon Connect bill directly (there is no per-resource charge for these) — it reduces administrative overhead.",
         )
 
     def execute(self, context: CheckContext) -> Finding:
@@ -326,14 +326,10 @@ class OversizedConfigurationCheck(BaseCheck):
                 user_count + len(instance.queues) + len(instance.routing_profiles)
             )
 
-            # Check for minimal configurations that might indicate over-provisioning
-            if user_count > 10 and len(instance.queues) == 1:
-                oversizing_issues.append(
-                    "Many users configured with only one queue - may indicate over-provisioning"
-                )
-                optimization_recommendations.append(
-                    "Review if all users are necessary or if additional queues are needed"
-                )
+            # NOTE: a prior "more than 10 users with only one queue" rule was
+            # removed. Many agents sharing one queue is a normal design, and
+            # the rule could never fire while queue discovery counted one
+            # AGENT queue per user; STANDARD-only discovery exposed it.
 
             evidence["oversizing_issues_count"] = len(oversizing_issues)
             evidence["optimization_recommendations"] = optimization_recommendations
@@ -392,8 +388,8 @@ class InefficientResourceAllocationCheck(BaseCheck):
             name="Inefficient Resource Allocation Check",
             pillar=Pillar.COST_OPTIMIZATION,
             severity=Severity.MEDIUM,
-            description="Identifies inefficient resource allocation patterns including unbalanced queue distributions, suboptimal routing configurations, and resource allocation mismatches",
-            remediation_template="Optimize resource allocation: 1) Balance queue distributions across routing profiles, 2) Ensure users have appropriate routing profile assignments, 3) Review contact flow efficiency and eliminate redundant steps, 4) Optimize integration usage to reduce API calls, 5) Implement proper resource tagging for cost tracking and allocation.",
+            description="Identifies resource allocation gaps: users without a routing profile, routing profiles assigned to no users, and instances with no contact flows",
+            remediation_template="Close resource allocation gaps: 1) Assign a routing profile to every active user, 2) Remove routing profiles assigned to no users, or assign them where they are needed, 3) Create contact flows for instances that have components configured but no flows, 4) Implement proper resource tagging for cost tracking and allocation.",
         )
 
     def execute(self, context: CheckContext) -> Finding:
@@ -426,25 +422,18 @@ class InefficientResourceAllocationCheck(BaseCheck):
             inefficiency_issues = []
             optimization_recommendations = []
 
-            # Check for unbalanced user-to-queue ratios
+            # NOTE: a prior version of this check failed instances with more
+            # than 10 users per queue ("may cause bottlenecks") or fewer than
+            # 0.5 ("may indicate over-provisioning"). Neither threshold had a
+            # defensible basis: queue load depends on contact volume and
+            # staffing, not headcount per queue, and skills-based designs
+            # legitimately run many agents on few queues or few agents across
+            # many queues. The bands only looked quiet because queue discovery
+            # used to include one AGENT queue per user, pinning the ratio near
+            # 1; with STANDARD-only discovery they failed ordinary instances
+            # (25 agents on 2 queues). The ratio stays in evidence for context.
             if user_count > 0 and len(instance.queues) > 0:
-                user_queue_ratio = user_count / len(instance.queues)
-                evidence["user_to_queue_ratio"] = user_queue_ratio
-
-                if user_queue_ratio > 10:  # More than 10 users per queue
-                    inefficiency_issues.append(
-                        f"High user-to-queue ratio ({user_queue_ratio:.1f}) may cause bottlenecks"
-                    )
-                    optimization_recommendations.append(
-                        "Consider adding more queues to distribute load"
-                    )
-                elif user_queue_ratio < 0.5:  # Less than 1 user per 2 queues
-                    inefficiency_issues.append(
-                        f"Low user-to-queue ratio ({user_queue_ratio:.1f}) may indicate over-provisioning"
-                    )
-                    optimization_recommendations.append(
-                        "Consider consolidating queues or adding more users"
-                    )
+                evidence["user_to_queue_ratio"] = user_count / len(instance.queues)
 
             # Check for users without proper routing profile assignments
             users_with_routing = sum(bool(profile_id) for profile_id in assignments)
@@ -509,11 +498,11 @@ class InefficientResourceAllocationCheck(BaseCheck):
                     optimization_recommendations.append(
                         "Create contact flows to utilize configured components"
                     )
-                elif len(instance.contact_flows) > total_components * 2:
-                    inefficiency_issues.append(
-                        "Excessive contact flows relative to other components"
-                    )
-                    optimization_recommendations.append("Review and consolidate contact flows")
+                # NOTE: the former "excessive contact flows" rule (flows >
+                # 2 x users + queues + routing profiles) was removed for the
+                # reason given in OversizedConfigurationCheck: AWS recommends
+                # many small modular flows, so a high flow count is not a
+                # defect. Dropping AGENT queues also halved its threshold.
 
             evidence["inefficiency_issues_count"] = len(inefficiency_issues)
             evidence["optimization_recommendations"] = optimization_recommendations
