@@ -226,8 +226,9 @@ class DataProtectionCheck(BaseCheck):
                 "users_total": user_count,
                 "users_without_security_profile": unprofiled_count,
                 "usernames_without_profile": targets if inventory is None else [],
-                "security_profiles_total": len(instance.security_profiles),
             }
+            if not instance.security_profile_inventory_incomplete:
+                evidence["security_profiles_total"] = len(instance.security_profiles)
             if inventory is not None:
                 evidence["user_ids_without_profile"] = targets
 

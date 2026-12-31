@@ -6,6 +6,7 @@ extracting configuration details, capacity settings, and routing logic.
 """
 
 import logging
+from threading import Lock
 from typing import Any, Dict, List
 
 from ..models import ConnectInstance, Queue, RoutingProfile
@@ -14,7 +15,7 @@ from .base import BaseAnalyzer
 
 class QueueAnalyzer(BaseAnalyzer):
     """
-    Analyzer for Amazon Connect queues and routing profiles.
+    Analyzer for Amazon Connect standard queues and routing profiles.
 
     Analyzes queue configurations including capacity settings, routing profiles,
     agent assignments, and hours of operation within Connect instances.
@@ -30,6 +31,9 @@ class QueueAnalyzer(BaseAnalyzer):
         """
         super().__init__(aws_client_factory, config)
         self.logger = logging.getLogger("analyzer.QueueAnalyzer")
+        self._orphaned_queue_lock = Lock()
+        self._orphaned_queues_by_instance: dict[str, tuple[str, ...]] = {}
+        self._last_orphaned_queue_instance: str | None = None
 
     def analyze(self, instance: ConnectInstance) -> ConnectInstance:
         """
@@ -41,32 +45,41 @@ class QueueAnalyzer(BaseAnalyzer):
         Returns:
             ConnectInstance: Updated instance with queue and routing analysis data
         """
+        instance.queue_inventory_incomplete = True
+        instance.routing_profile_inventory_incomplete = True
+        orphaned_queues: list[str] = []
         try:
             self.logger.debug(
                 f"Analyzing queues and routing profiles for instance {instance.instance_id}"
             )
 
-            # Initialize orphaned queue tracking
-            self._orphaned_queues = []
-
             # Analyze queues
-            queues = self._discover_queues(instance.instance_id)
+            queues = self._discover_queues(instance.instance_id, orphaned_queues)
             instance.queues = queues
+            instance.queue_inventory_incomplete = False
 
             # Analyze routing profiles
             routing_profiles = self._discover_routing_profiles(instance.instance_id)
             instance.routing_profiles = routing_profiles
+            instance.routing_profile_inventory_incomplete = False
 
             # Report orphaned queue references if any were found
-            if hasattr(self, "_orphaned_queues") and self._orphaned_queues:
-                orphaned_count = len(self._orphaned_queues)
+            if orphaned_queues:
+                for profile in routing_profiles:
+                    for queue_config in profile.queue_configs:
+                        queue_id = queue_config.get("QueueReference", {}).get("QueueId")
+                        if queue_id in orphaned_queues:
+                            self.logger.debug(
+                                f"Routing profile {profile.id} references orphaned queue {queue_id}"
+                            )
+                orphaned_count = len(orphaned_queues)
                 self.logger.info(
                     f"Found {orphaned_count} orphaned queue reference(s) in instance {instance.instance_id}. "
                     f"These queues are referenced in configurations but no longer exist. "
                     f"Consider cleaning up routing profiles and other configurations."
                 )
                 self.logger.debug(
-                    f"Orphaned queue IDs: {', '.join(self._orphaned_queues[:5])}"
+                    f"Orphaned queue IDs: {', '.join(orphaned_queues[:5])}"
                     + (f" and {orphaned_count - 5} more..." if orphaned_count > 5 else "")
                 )
 
@@ -81,10 +94,14 @@ class QueueAnalyzer(BaseAnalyzer):
                 f"Failed to analyze queues and routing profiles for instance {instance.instance_id}: {str(e)}"
             )
             raise
+        finally:
+            with self._orphaned_queue_lock:
+                self._orphaned_queues_by_instance[instance.instance_id] = tuple(orphaned_queues)
+                self._last_orphaned_queue_instance = instance.instance_id
 
-    def _discover_queues(self, instance_id: str) -> List[Queue]:
+    def _discover_queues(self, instance_id: str, orphaned_queues: list[str]) -> List[Queue]:
         """
-        Discover and analyze all queues in a Connect instance.
+        Discover and analyze standard queues in a Connect instance.
 
         Args:
             instance_id: The Connect instance ID
@@ -95,18 +112,18 @@ class QueueAnalyzer(BaseAnalyzer):
         queues = []
 
         try:
-            # List all queues
             for page in self.paginate_api_resilient(
                 self.connect_client,
                 "list_queues",
                 "connect",
                 InstanceId=instance_id,
+                QueueTypes=["STANDARD"],
             ):
                 queue_summaries = page.get("QueueSummaryList", [])
 
                 for queue_summary in queue_summaries:
                     try:
-                        queue = self._analyze_queue(instance_id, queue_summary)
+                        queue = self._analyze_queue(instance_id, queue_summary, orphaned_queues)
                         queues.append(queue)
                         self.logger.debug(f"Analyzed queue: {queue.name}")
                     except Exception as e:
@@ -125,7 +142,9 @@ class QueueAnalyzer(BaseAnalyzer):
             self.logger.error(f"Failed to discover queues: {str(e)}")
             raise
 
-    def _analyze_queue(self, instance_id: str, queue_summary: Dict[str, Any]) -> Queue:
+    def _analyze_queue(
+        self, instance_id: str, queue_summary: Dict[str, Any], orphaned_queues: list[str]
+    ) -> Queue:
         """
         Analyze a single queue and extract detailed configuration.
 
@@ -144,7 +163,7 @@ class QueueAnalyzer(BaseAnalyzer):
         queue_description = queue_summary.get("Description")
 
         # Get detailed queue information
-        queue_details = self._get_queue_details(instance_id, queue_id)
+        queue_details = self._get_queue_details(instance_id, queue_id, orphaned_queues)
 
         return Queue(
             id=queue_id,
@@ -156,7 +175,9 @@ class QueueAnalyzer(BaseAnalyzer):
             outbound_caller_config=queue_details.get("outbound_caller_config"),
         )
 
-    def _get_queue_details(self, instance_id: str, queue_id: str) -> Dict[str, Any]:
+    def _get_queue_details(
+        self, instance_id: str, queue_id: str, orphaned_queues: list[str]
+    ) -> Dict[str, Any]:
         """
         Get detailed information about a queue.
 
@@ -191,10 +212,7 @@ class QueueAnalyzer(BaseAnalyzer):
             # Handle specific AWS errors more gracefully
             if self.is_resource_not_found(e):
                 self.logger.debug(f"Queue {queue_id} no longer exists (may have been deleted)")
-                # Track orphaned queue references for reporting
-                if not hasattr(self, "_orphaned_queues"):
-                    self._orphaned_queues = []
-                self._orphaned_queues.append(queue_id)
+                orphaned_queues.append(queue_id)
                 return {}
             else:
                 self.logger.warning(f"Failed to get queue details for {queue_id}: {error_message}")
@@ -293,24 +311,10 @@ class QueueAnalyzer(BaseAnalyzer):
 
             profile_details = response.get("RoutingProfile", {})
 
-            # Check for orphaned queue references in routing profile
-            queue_configs = profile_details.get("QueueConfigs", [])
-            for queue_config in queue_configs:
-                queue_reference = queue_config.get("QueueReference", {})
-                queue_id = queue_reference.get("QueueId")
-                if (
-                    queue_id
-                    and hasattr(self, "_orphaned_queues")
-                    and queue_id in self._orphaned_queues
-                ):
-                    self.logger.debug(
-                        f"Routing profile {profile_id} references orphaned queue {queue_id}"
-                    )
-
             return {
                 "description": profile_details.get("Description"),
                 "default_outbound_queue_id": profile_details.get("DefaultOutboundQueueId"),
-                "queue_configs": queue_configs,
+                "queue_configs": profile_details.get("QueueConfigs", []),
                 "media_concurrencies": profile_details.get("MediaConcurrencies", []),
             }
 
@@ -410,14 +414,14 @@ class QueueAnalyzer(BaseAnalyzer):
             ),
         }
 
-    def get_orphaned_queue_summary(self) -> Dict[str, Any]:
-        """
-        Generate a summary of orphaned queue references found during analysis.
-
-        Returns:
-            Dict[str, Any]: Summary of orphaned queue analysis
-        """
-        if not hasattr(self, "_orphaned_queues") or not self._orphaned_queues:
+    def get_orphaned_queue_summary(self, instance_id: str | None = None) -> Dict[str, Any]:
+        """Summarize one instance, defaulting to the latest finished analysis."""
+        with self._orphaned_queue_lock:
+            selected = self._last_orphaned_queue_instance if instance_id is None else instance_id
+            orphaned_queues = (
+                self._orphaned_queues_by_instance.get(selected, ()) if selected else ()
+            )
+        if not orphaned_queues:
             return {
                 "orphaned_queue_count": 0,
                 "has_orphaned_queues": False,
@@ -425,9 +429,9 @@ class QueueAnalyzer(BaseAnalyzer):
             }
 
         return {
-            "orphaned_queue_count": len(self._orphaned_queues),
+            "orphaned_queue_count": len(orphaned_queues),
             "has_orphaned_queues": True,
-            "orphaned_queue_ids": self._orphaned_queues,
+            "orphaned_queue_ids": list(orphaned_queues),
             "cleanup_recommendation": (
                 "Consider reviewing routing profiles and other configurations "
                 "to remove references to deleted queues."

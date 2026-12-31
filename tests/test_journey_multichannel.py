@@ -45,6 +45,7 @@ from amazon_connect_assessment.models import (
     FlowAction,
     FlowTransition,
 )
+from amazon_connect_assessment.parsers import ContactFlowParser
 
 IID = "11111111-2222-3333-4444-555555555555"
 INSTANCE_ARN = f"arn:aws:connect:us-east-1:123456789012:instance/{IID}"
@@ -244,14 +245,15 @@ class TestEntryDiscovery:
         assert tiers["flow-sub"] == "tier1_observed"
         assert tiers["flow-old"] == "tier3_dormant"
 
-    def test_observed_entries_are_judged_per_channel(self):
+    @pytest.mark.parametrize("target", ["flow-webchat", _flow_arn("flow-webchat")])
+    def test_observed_entries_are_judged_per_channel(self, target):
         # The voice IVR reaches flow-webchat, but chat customers start there
         # directly: it must still be a CHAT entry.
         flows = _flows()
         flows["flow-ivr"] = _graph(
             "flow-ivr",
             ["MessageParticipant", "TransferToFlow"],
-            params={1: _transfer_to("flow-webchat")},
+            params={1: _transfer_to(target)},
         )
         found = discover_entry_points(IID, INSTANCE_ARN, _factory(), flows, {})
         assert ("CHAT", "OBSERVED_FLOW", "flow-webchat name", "flow-webchat") in _keys(found)
@@ -462,6 +464,141 @@ class TestPipeline:
         )
         return run_journey_mapping(instance, flows or _flows(), _factory(**kwargs), {})
 
+    def test_terminal_callback_is_a_successful_journey_outcome(self):
+        output = self._run(
+            flows={"flow-ivr": _graph("flow-ivr", ["CreateCallbackContact"])},
+            associations={
+                "VOICE_PHONE_NUMBER": [
+                    {"ResourceId": _num_arn("A"), "FlowId": _flow_arn("flow-ivr")}
+                ]
+            },
+            traffic=[],
+        )
+
+        (path,) = output.result.journeys
+        assert path.terminal_type == "callback"
+        assert output.result.scores[path.path_hash].has_callback_offering
+        reliability = next(f for f in output.findings if f.check_id == "journey-res-001")
+        assert reliability.status is CheckStatus.PASS
+
+    @pytest.mark.parametrize("observed_starts", [0, 12])
+    @pytest.mark.parametrize(
+        "target",
+        ["flow-sub", _flow_arn("flow-sub"), {"Type": "Static", "Value": _flow_arn("flow-sub")}],
+        ids=["id", "arn", "wrapped-arn"],
+    )
+    def test_transfer_target_keeps_the_original_entry_and_upstream_actions(
+        self, target, observed_starts
+    ):
+        flows = {
+            "flow-ivr": _graph(
+                "flow-ivr",
+                ["AuthenticateParticipant", "GetParticipantInput", "TransferToFlow"],
+                params={2: {"ContactFlowId": target}},
+            ),
+            "flow-sub": _graph("flow-sub", ["TransferContactToQueue"]),
+        }
+        output = self._run(
+            flows=flows,
+            associations={
+                "VOICE_PHONE_NUMBER": [
+                    {"ResourceId": _num_arn("A"), "FlowId": _flow_arn("flow-ivr")}
+                ]
+            },
+            traffic=[_metric("flow-sub", "VOICE", observed_starts)],
+        )
+
+        findings = {finding.check_id: finding.status for finding in output.findings}
+        assert findings == dict.fromkeys(
+            ("sec-flow-auth-001", "cost-containment-001", "journey-res-001", "journey-scope-001"),
+            CheckStatus.PASS,
+        )
+        assert [
+            (entry.entry_type, entry.contact_flow_id) for entry in output.result.entry_points
+        ] == [("DID", "flow-ivr")]
+        sub_flow = next(t for t in output.result.tier_assignments if t.flow_id == "flow-sub")
+        assert sub_flow.tier == "tier1_did"
+        (path,) = output.result.journeys
+        assert path.flows_traversed == ["flow-ivr", "flow-sub"]
+        assert [node.action_type for node in path.nodes] == [
+            "AuthenticateParticipant",
+            "GetParticipantInput",
+            "TransferToFlow",
+            "TransferContactToQueue",
+        ]
+
+    @pytest.mark.parametrize(
+        ("parameters", "transitions", "terminal_types", "complete"),
+        [
+            ({}, {}, ["external_transfer"], True),
+            (
+                {},
+                {"Errors": [{"NextAction": "end", "ErrorType": "NoMatchingError"}]},
+                ["external_transfer", "disconnect"],
+                True,
+            ),
+            (
+                {},
+                {
+                    "NextAction": "missing",
+                    "Errors": [{"NextAction": "end", "ErrorType": "NoMatchingError"}],
+                },
+                ["external_transfer", "disconnect"],
+                False,
+            ),
+            ({"ContinueFlowExecution": "True"}, {}, ["external_transfer"], False),
+        ],
+        ids=["no-transitions", "error-only", "unreadable-default", "explicit-resume"],
+    )
+    def test_external_phone_transfer_coverage(
+        self, parameters, transitions, terminal_types, complete
+    ):
+        flow = ContactFlowParser().parse(
+            {
+                "Identifier": "flow-ivr",
+                "Name": "External transfer",
+                "StartAction": "transfer",
+                "Actions": [
+                    {
+                        "Identifier": "transfer",
+                        "Type": "TransferParticipantToThirdParty",
+                        "Parameters": {"ThirdPartyPhoneNumber": "+12065550100", **parameters},
+                        "Transitions": transitions,
+                    },
+                    {"Identifier": "end", "Type": "DisconnectParticipant"},
+                ],
+            }
+        )
+        output = self._run(
+            flows={"flow-ivr": flow},
+            associations={
+                "VOICE_PHONE_NUMBER": [
+                    {"ResourceId": _num_arn("A"), "FlowId": _flow_arn("flow-ivr")}
+                ]
+            },
+            traffic=[],
+        )
+
+        assert [path.terminal_type for path in output.result.journeys] == terminal_types
+        assert output.result.channel_coverage["VOICE"] == {
+            "complete": complete,
+            "limitations": []
+            if complete
+            else ["resumable phone transfer has no readable continuation"],
+            "entry_points": 1,
+            "journeys": len(terminal_types),
+        }
+        expected_status = CheckStatus.PASS if complete else CheckStatus.SKIPPED
+        assert {finding.check_id: finding.status for finding in output.findings} == {
+            control_id: expected_status
+            for control_id in (
+                "sec-flow-auth-001",
+                "cost-containment-001",
+                "journey-res-001",
+                "journey-scope-001",
+            )
+        }
+
     def test_journeys_exist_on_every_discovered_channel(self):
         output = self._run()
         by_channel = {}
@@ -476,12 +613,21 @@ class TestPipeline:
         assert set(output.result.channel_coverage) == {"VOICE", "CHAT", "EMAIL", "TASK"}
         assert output.result.enumeration_complete
 
-    def test_dynamic_reference_in_chat_flow_leaves_voice_complete(self):
+    @pytest.mark.parametrize(
+        "target",
+        [
+            {"Type": "Attribute", "Value": "$.Attributes.next"},
+            {"Type": "Attribute", "Value": _flow_arn("flow-sub")},
+            _flow_arn("flow-unavailable"),
+        ],
+        ids=["attribute", "attribute-with-arn", "unavailable-arn"],
+    )
+    def test_unresolved_reference_in_chat_flow_leaves_voice_complete(self, target):
         flows = _flows()
         flows["flow-webchat"] = _graph(
             "flow-webchat",
             ["MessageParticipant", "TransferToFlow"],
-            params={1: {"ContactFlowId": {"Type": "Attribute", "Value": "$.Attributes.next"}}},
+            params={1: {"ContactFlowId": target}},
         )
         result = self._run(flows=flows).result
         assert result.channel_coverage["VOICE"]["complete"] is True
@@ -507,7 +653,7 @@ class TestHtmlMapTargets:
         engine = AssessmentEngine.__new__(AssessmentEngine)
         engine.logger = MagicMock()
         if cached is not None:
-            engine._journey_entry_points = {IID: cached}
+            engine._journey_entry_points = {IID: (cached, False, [])}
         return engine
 
     def test_discovered_non_voice_entries_are_added_to_voice_numbers(self):
@@ -522,7 +668,7 @@ class TestHtmlMapTargets:
             ]
         )
         numbers = [{"PhoneNumberArn": "a", "PhoneNumber": "+12065550101", "PhoneNumberType": "DID"}]
-        targets, non_flow = engine._journey_map_targets(
+        targets, non_flow, _, _ = engine._journey_map_targets(
             MagicMock(instance_id=IID), numbers, {"a": "flow-ivr"}
         )
         assert [(t["channel"], t["entry_type"]) for t in targets] == [
@@ -543,7 +689,9 @@ class TestHtmlMapTargets:
         # no voice entries, and the map replaced its own voice lookup with it.
         engine = self._engine([EntryPoint("EMAIL", "EMAIL_ADDRESS", "a@example.com", "flow-email")])
         numbers = [{"PhoneNumberArn": "a", "PhoneNumber": "+1", "PhoneNumberType": "DID"}]
-        targets, _ = engine._journey_map_targets(MagicMock(instance_id=IID), numbers, {"a": "f"})
+        targets, _, _, _ = engine._journey_map_targets(
+            MagicMock(instance_id=IID), numbers, {"a": "f"}
+        )
         assert ("VOICE", "f") in [(t["channel"], t["flow_id"]) for t in targets]
 
     def test_map_discovers_entries_when_journey_findings_did_not_run(self):
@@ -552,16 +700,16 @@ class TestHtmlMapTargets:
         engine = self._engine()
         engine.aws_client_factory = _factory(traffic=[])
         engine.config = {}
-        engine._parse_journey_flows = lambda instance, parser: (_flows(), [])
+        engine._parse_journey_flows = MagicMock(return_value=(_flows(), []))
         instance = MagicMock(instance_id=IID, instance_arn=INSTANCE_ARN, display_name="x")
-        targets, _ = engine._journey_map_targets(instance, [], {})
+        targets, _, _, _ = engine._journey_map_targets(instance, [], {})
         assert ("CHAT", "SMS") in [(t["channel"], t["entry_type"]) for t in targets]
 
     def test_discovery_failure_falls_back_to_voice_only(self):
         engine = self._engine()
         engine._parse_journey_flows = MagicMock(side_effect=RuntimeError("boom"))
         numbers = [{"PhoneNumberArn": "a", "PhoneNumber": "+1", "PhoneNumberType": "DID"}]
-        targets, non_flow = engine._journey_map_targets(
+        targets, non_flow, _, _ = engine._journey_map_targets(
             MagicMock(instance_id=IID, display_name="x"), numbers, {"a": "flow-ivr"}
         )
         assert [(t["channel"], t["flow_id"]) for t in targets] == [("VOICE", "flow-ivr")]
@@ -648,6 +796,30 @@ class TestReviewRegressions:
         now = datetime.now(timezone.utc)
         assert now - timedelta(minutes=3) <= request["EndTime"] <= now
         assert request["EndTime"] - request["StartTime"] == timedelta(days=30)
+
+    def test_repeated_metrics_token_discards_partial_usage(self):
+        factory = _factory()
+        dispatch = factory.call_api_with_resilience.side_effect
+
+        def repeat_metrics_token(client, operation, service, **kwargs):
+            response = dispatch(client, operation, service, **kwargs)
+            if operation == "get_metric_data_v2":
+                if factory.call_api_with_resilience.call_count > 10:
+                    raise AssertionError("metric pagination must stop on the repeated token")
+                response["NextToken"] = "repeated"
+            return response
+
+        factory.call_api_with_resilience.side_effect = repeat_metrics_token
+        found = discover_entry_points(IID, INSTANCE_ARN, factory, _flows(), {})
+        assert found.channel_traffic.status == "error"
+        assert found.channel_traffic.by_flow == {}
+        assert (
+            sum(
+                call.args[1] == "get_metric_data_v2"
+                for call in factory.call_api_with_resilience.call_args_list
+            )
+            == 2
+        )
 
     def test_tier2_is_only_ever_non_entry_flow_types(self):
         # Review #3: tier 2 cannot hide an uncovered customer entry flow.

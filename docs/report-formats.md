@@ -33,6 +33,28 @@ The posture score counts only `control` records with `pass` or `fail`. Its
 numerator is passed controls. Its denominator is passed plus failed controls.
 Skipped controls, errors, Not Applicable records, manual reviews, and
 informational records do not enter the denominator.
+The agent occupancy and after-contact-work guidance records use
+`informational` disposition and `skipped` status. Their evidence gives the
+historical metric and the review guidance.
+
+When contact flow inventory collection fails, flow-dependent controls report
+`skipped`. Other controls can still report outcomes supported by the evidence
+they collected. The JSON report retains the analyzer error in `execution_errors`.
+The flow checks listed under the [check catalog evidence contract](check-catalog.md#canonical-identity-and-evidence-contract)
+report `flows_discovered`, `flows_analyzed`, `flows_unanalyzed`, and
+`analysis_complete` in finding evidence. Each entry in `unanalyzed_flows`
+includes a flow name, ID, and reason. A failure supported by a readable flow
+can have `analysis_complete: false` when other flows were unreadable.
+Excessive Agency reports `unresolved_call_sites` with the flow name, flow ID,
+and action ID. `inspection_complete` is false if flow content, a Lambda target,
+or a policy source could not be examined.
+The external transfer review reports normalized JSONPath strings in
+`dynamic_transfers` and the flow and action identifiers for unreadable
+destinations in `unresolved_transfers`. The `validation_assessed` field is
+false because allowlist and validation checks require review of the reachable
+routes.
+When the check runner catches an unhandled AWS service error, the finding's
+`evidence.error_code` contains the AWS error code if the response provides one.
 
 ## HTML
 
@@ -58,13 +80,21 @@ bundle, fonts, report-data JSON, and Journey Map into one offline file. It inclu
 - methodology sections for why the control exists, evidence source, proof
   limitations, developer/admin meaning, and verification criteria;
 - the Customer Journey Map, covering entry points on every channel, when flow
-  analysis is enabled. An instance appears only if it has at least one claimed
-  phone number and its phone-number and voice flow-association lookups succeed.
+  analysis is enabled. Each discovered entry point that targets a readable
+  contact flow appears, including on instances with no claimed phone number or
+  where the phone-number or voice flow-association lookup fails. A failed
+  lookup adds a notice for the affected instance.
 
-The JSON and CSV export actions remain explicitly labeled as full-assessment,
-all-instance exports. Print and PDF output follow the selected report scope.
+JSON, CSV, and print/PDF actions follow the selected report scope. The
+single-instance JSON download includes scoped findings, journeys, and counts.
+Assessment-wide raw data, execution errors, and the posture roadmap are available
+in the **All instances** JSON download.
 These in-browser exports use the report's own data shape and column set; use
 `--output-format json csv` for the JSON and CSV contracts documented below.
+
+An assessment with no discovered instances uses resolved account and Region
+metadata in either execution mode. The Journey Map reports `no_instances`
+or `skipped_by_config` when flow analysis was disabled.
 
 The report distinguishes measured control failures from review candidates and
 inventory. It shows **Not scored** when the denominator is zero.
@@ -114,7 +144,8 @@ JSON is the complete machine-readable result. Top-level fields are:
 | `instances` | Assessed Amazon Connect Customer instance metadata. |
 | `findings` | Canonical control outcomes. |
 | `journey_map_entries` | Entry-point and flow diagram data for the HTML map, one entry per entry point on any channel, with `channel`, `entry_type`, `entry_identifier`, and `entry_label`. Identifiers are not masked: phone, SMS, and WhatsApp numbers and email addresses appear in full. `phone_number` is empty for non-phone entries, and phone entries also carry type, country code, and description. |
-| `journey_map_status` | Object with `reason` (slug), `message`, and `hint` explaining why the Journey Map is empty; `null` when entries exist or the map was not computed. |
+| `journey_map_status` | Object with `reason` (slug), `message`, and `hint` explaining why the Journey Map is empty; `null` when entries exist or the map was not computed. The `incomplete_entry_discovery` reason indicates that an empty map cannot establish whether entry points exist. |
+| `journey_map_warnings` | Per-instance notices when channel entry discovery or contact flow inventory is incomplete, or a discovered entry cannot be displayed. Each record has an `instance_id` and a `message`. Warnings can accompany a populated map. |
 | `metadata` | Tool version and execution metadata. |
 | `execution_errors` | Errors retained while the assessment continued. |
 
@@ -198,26 +229,49 @@ the import.
 file into batches before importing it. An ASFF file with no failed controls has
 an empty `Findings` array and needs no import.
 
+When there are findings to export, the assessment result must have a Region
+that the AWS SDK can resolve for the product ARN. An empty ASFF report can be
+written without a Region.
+
 ASFF uses resource type `Other`, preserves the Connect-specific resource type in
 tags, and includes disposition and bounded methodology fields in
-`ProductFields`. Finding identity is stable for the same provider control ID and
-resource ID, so re-importing an updated result updates the existing Security Hub CSPM
-finding instead of creating a duplicate. The two renamed Journey controls retain
-their historical provider IDs for this compatibility boundary; reports and
-catalogs still use canonical IDs. Journey aggregation can change resource
-identity from a phone number to an instance, so that migration is a new logical
-finding rather than an identity collision.
+`ProductFields`. The default product ARN uses the assessed Region's AWS
+partition. Local tests cover that formatting. For assessment support by
+partition, see [AWS partition support](user-guide.md#aws-partition-support).
+
+Finding IDs derive from the provider control ID and resource ID.
+When the resource ID does not already identify the assessed instance, the tool
+adds the instance ID to keep shared-resource findings distinct and stable across
+one-instance and multi-instance runs. Existing imports for such resources,
+including shared IAM roles, can have the old resource-only ID alongside the new
+instance-specific ID. The tool uses a deterministic hash for IDs over 512
+characters and keeps the full resource ID in `Resources`. The renamed Journey
+controls retain their historical provider IDs. Journey aggregation can change
+resource identity from a phone number to an instance, creating a new logical
+finding.
 
 ## Diff output
 
 `--diff BASELINE_JSON` compares the current run against a previous JSON report
-and prints the result to the console. Failed `CONTROL` records and failed
-manual-review candidates are compared separately, each as resolved, new, and
-persistent. Informational records never participate in the diff. Records match
-by canonical control ID (legacy aliases in the baseline are resolved) and
-instance, falling back to resource ID for older reports without `instance_id`.
+and prints the result to the console. It tracks confirmed failures and
+manual-review candidates independently. A matching current `PASS` resolves a
+baseline failure, `FAIL` leaves it persistent, and `NOT_APPLICABLE` marks it no
+longer applicable. A matching `SKIPPED` or `ERROR`, or a missing matching record,
+leaves the baseline failure unverified. A current failure without a matching
+baseline failure is new. Informational records are excluded. Records match by
+canonical control ID and instance. For each disposition, canonical control ID,
+and resource ID, `--diff` looks for instance IDs in both reports. When it finds
+exactly one distinct instance ID, it assigns every matching record without an
+`instance_id` to that instance for comparison. That lets a legacy failure match
+a current outcome on the same instance after the resource ID changes. When
+there are multiple known instances, unattributed baseline failures stay
+unverified. When neither report identifies an instance, records still match by
+resource ID. The diff accepts legacy control IDs.
 To produce the comparison, `--diff` always writes a current JSON report to the
-output directory, even when `json` is not in `--output-format`.
+output directory, even when `json` is not in `--output-format`. The baseline
+must be a different file from every output in the current run.
+The CLI checks filenames it can resolve from configuration before starting the
+assessment, then checks every resolved output before writing reports.
 
 ## Custom report shell templates
 

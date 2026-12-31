@@ -253,13 +253,25 @@ function StepsTable({ model, selectedKey, onSelect }) {
   );
 }
 
-function EmptyJourney({ status }) {
+function JourneyCoverageWarnings({ warnings }) {
+  if (!warnings?.length) return null;
+  return (
+    <Alert type="warning" header="Incomplete journey map coverage">
+      <ul>
+        {warnings.map(({ instance_id, message }) => <li key={instance_id}>{message}</li>)}
+      </ul>
+    </Alert>
+  );
+}
+
+function EmptyJourney({ status, warnings }) {
   return (
     <Container header={<Header variant="h2">Customer journey map</Header>}>
       <SpaceBetween size="s">
         <Box>
-          {status?.message ?? 'No inbound phone number in this assessment terminates on a contact flow, so there is no journey to draw.'}
+          {status?.message ?? 'There are no renderable entry points in this scope.'}
         </Box>
+        <JourneyCoverageWarnings warnings={warnings} />
         {status?.hint && (
           <Alert type="info" header="What to try">
             {status.hint}
@@ -302,7 +314,7 @@ export default function JourneyMap({ journey, selection, onSelect, onClearSelect
   // The canvas only mounts in diagram view, so refit when returning to it too.
   useLayoutEffect(fit, [entry, view]);
 
-  if (!entries.length) return <EmptyJourney status={journey.status} />;
+  if (!entries.length) return <EmptyJourney status={journey.status} warnings={journey.warnings} />;
 
   const selectedKey = selection && selection.entry === entry ? selection.key : undefined;
   const select = (s) => onSelect({ ...s, entry });
@@ -348,6 +360,7 @@ export default function JourneyMap({ journey, selection, onSelect, onClearSelect
       }
     >
       <SpaceBetween size="l">
+        <JourneyCoverageWarnings warnings={journey.warnings} />
         <FormField label="Entry point">
           <Select
             selectedOption={entryOptions[entryIndex] ?? entryOptions[0]}

@@ -399,6 +399,11 @@ export function scopeReportData(data, instanceId = 'all') {
   const findings = data.findings.filter((finding) => !selected || finding.instance_id === selected);
   const instances = data.instances.filter((instance) => !selected || instance.id === selected);
   const journeyEntries = data.journey.entries.filter((entry) => !selected || entry.instance_id === selected);
+  const journeyWarnings = (data.journey.warnings ?? []).filter((warning) => !selected || warning.instance_id === selected);
+  const assessmentJourneyStatus = data.journey.status;
+  const journeyStatus = selected && data.instances.length > 1 && assessmentJourneyStatus?.reason !== 'skipped_by_config'
+    ? null
+    : assessmentJourneyStatus;
   const executive = scopedExecutive(data, findings, unattributedFindings.length, selected);
   return {
     ...data,
@@ -411,7 +416,7 @@ export function scopeReportData(data, instanceId = 'all') {
       : null,
     findings,
     instances,
-    journey: { ...data.journey, entries: journeyEntries },
+    journey: { ...data.journey, entries: journeyEntries, status: journeyStatus, warnings: journeyWarnings },
     stats: scopedStats(data, findings, instances, unattributedFindings.length),
     charts: scopedCharts(data, findings),
     insights: executive.insights,

@@ -253,6 +253,17 @@ except ClientError as e:
     raise
 ```
 
+Checks that need complete flow content can use `FlowParseCoverage` in
+`checks/flow_content.py` to track parsed and unreadable flows. A failure
+supported by parsed evidence can retain its status and report incomplete
+coverage. An outcome that depends on the full inventory should skip when
+any in-scope content is unreadable.
+
+Queue analysis collects orphaned queue IDs per invocation. Use
+`QueueAnalyzer.get_orphaned_queue_summary(instance_id)` for a specific
+instance during parallel analysis. Calling it without an ID returns the
+summary from the latest finished invocation.
+
 ### 2. Add the atomic catalog record and register the executor
 
 Add an `AtomicControl` definition in
@@ -423,6 +434,7 @@ amazon_connect_assessment/
 │   ├── models.py             # PhoneNumberEntry, SuperGraph, JourneyPath, JourneyScore
 │   ├── topology.py           # Entry-point discovery on every channel, tier classification
 │   ├── super_graph.py        # Stitches flows at transfer edges into instance-wide graph
+│   ├── transfer_targets.py   # Shared static target resolution for topology and graph construction
 │   ├── path_enumerator.py    # Bounded iterative DFS: depth 50 and 200 paths per entry (defaults),
 │   │                         #   5,000 paths per instance and 100,000 steps per entry (constants)
 │   ├── channels.py           # Per-channel journey scoring rules
@@ -488,7 +500,7 @@ Repository .venv
                     ├── all-instance or one-instance report scope
                     ├── exact metric/chart → findings-table filter requests
                     ├── table/card evidence selected from container width
-                    ├── full unscoped report JSON and all-instance findings CSV
+                    ├── report JSON and findings CSV for the selected instance scope
                     └── print/save-as-PDF for every finding in the current instance scope
 ```
 

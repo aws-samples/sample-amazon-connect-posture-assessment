@@ -69,8 +69,9 @@ _CATEGORY_BY_TYPE: Dict[str, str] = {
     "ConnectParticipantWithAgenticCX": "agentic",
     "TransferToQueue": "waits",
     "TransferContactToQueue": "waits",
+    "DequeueContactAndTransferToQueue": "waits",
     "CreateCallback": "waits",
-    "SetCallbackNumber": "waits",
+    "CreateCallbackContact": "waits",
     "Wait": "waits",
     "DisconnectParticipant": "terminal",
     "EndFlowExecution": "terminal",
@@ -97,8 +98,11 @@ _GENERIC_LABEL: Dict[str, str] = {
     "ConnectParticipantWithAgenticCX": "Agentic CX application",
     "TransferToQueue": "Waits for an agent",
     "TransferContactToQueue": "Waits for an agent",
-    "CreateCallback": "Offered a callback",
-    "SetCallbackNumber": "Callback registered",
+    "DequeueContactAndTransferToQueue": "Moves to another queue",
+    "CreateCallback": "Requests a callback",
+    "CreateCallbackContact": "Requests a callback",
+    "SetCallbackNumber": "Stores callback number",
+    "UpdateContactCallbackNumber": "Stores callback number",
     "Wait": "Waits",
     "DisconnectParticipant": "Contact ends",
     "EndFlowExecution": "Flow ends",
@@ -1632,10 +1636,12 @@ def _customer_experience_scope(
         if _has_outcome(action, "QueueAtCapacity"):
             details.append("Uses a separate configured route when the queue is at capacity.")
         return details
-    if action_type == "CreateCallback":
+    if action_type in ("CreateCallback", "CreateCallbackContact"):
         queue = _queue_identity(action, context)
-        return [f"Creates a callback request in {queue} so the customer does not remain on hold."]
-    if action_type == "SetCallbackNumber":
+        return [
+            f"Attempts to create a callback contact in {queue}, then follows its configured outcome."
+        ]
+    if action_type in ("SetCallbackNumber", "UpdateContactCallbackNumber"):
         return ["Stores the confirmed callback number for a later callback request."]
     if action_type == "Wait":
         duration = _first_parameter(params, "TimeLimitSeconds", "WaitTimeSeconds", "Seconds")

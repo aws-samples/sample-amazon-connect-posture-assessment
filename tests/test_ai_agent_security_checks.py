@@ -15,6 +15,8 @@ from amazon_connect_assessment.checks.registry import CheckRegistry
 from amazon_connect_assessment.models import CheckStatus, ContactFlow
 from tests.conftest import build_action, build_contact_flow
 
+_FUNCTION_ARN = "arn:aws:lambda:us-east-1:123456789012:function:handler"
+
 
 def _wire(factory):
     factory.is_access_denied = AWSClientFactory.is_access_denied
@@ -34,13 +36,13 @@ def _instance_with_flow(instance, flow_json, name="TestFlow"):
     return instance
 
 
-def _arrange_lambda_role(instance, factory, role_name="TestRole"):
+def _arrange_lambda_role(instance, factory, role_name="TestRole", parameters=None):
     flow = build_contact_flow(
         [
             build_action(
                 "a1",
                 "InvokeLambdaFunction",
-                {"FunctionArn": "arn:aws:lambda:us-east-1:123456789012:function:handler"},
+                {"FunctionArn": _FUNCTION_ARN} if parameters is None else parameters,
             )
         ]
     )
@@ -61,11 +63,23 @@ def _policy_document(action):
 
 
 class TestExcessiveAgencyCheck:
+    @pytest.mark.parametrize(
+        "parameters",
+        [
+            {"FunctionArn": _FUNCTION_ARN},
+            {"LambdaFunctionARN": _FUNCTION_ARN},
+            {"FunctionArn": {"Value": _FUNCTION_ARN}},
+            {"LambdaFunctionARN": {"StaticValue": {"Value": _FUNCTION_ARN}}},
+        ],
+        ids=["arn", "alternate-field", "wrapped-arn", "nested-alternate-field"],
+    )
     def test_excessive_agency_inline_risky_policy_fail(
-        self, make_check_context, sample_connect_instance, mock_aws_client_factory
+        self, make_check_context, sample_connect_instance, mock_aws_client_factory, parameters
     ):
         # Arrange
-        _arrange_lambda_role(sample_connect_instance, mock_aws_client_factory, "InlineRole")
+        _arrange_lambda_role(
+            sample_connect_instance, mock_aws_client_factory, "InlineRole", parameters
+        )
         mock_aws_client_factory.list_role_policies_resilient.return_value = {
             "PolicyNames": ["risky-inline"]
         }
@@ -74,16 +88,82 @@ class TestExcessiveAgencyCheck:
         }
 
         # Act
-        finding = ExcessiveAgencyCheck().execute(
+        finding = ExcessiveAgencyCheck().safe_execute(
             make_check_context(instance=sample_connect_instance)
         )
 
         # Assert
         assert finding.status == CheckStatus.FAIL
         assert finding.evidence["inspection_complete"] is True
+        mock_aws_client_factory.get_lambda_function_resilient.assert_called_once_with(_FUNCTION_ARN)
         assert {item["policy_source"] for item in finding.evidence["excessive_permissions"]} == {
             "inline"
         }
+
+    @pytest.mark.parametrize(
+        "parameters",
+        [
+            {},
+            {"LambdaFunctionARN": "$.Attributes.Function"},
+            {"FunctionArn": {"StaticValue": {"Value": "$['Attributes']['Function']"}}},
+            {"LambdaFunctionARN": {"Type": "Attribute", "Value": _FUNCTION_ARN}},
+            {"FunctionArn": ["invalid"]},
+        ],
+        ids=["missing", "dynamic", "wrapped-dynamic", "attribute", "malformed"],
+    )
+    def test_unresolved_lambda_target_is_skipped(
+        self, make_check_context, sample_connect_instance, mock_aws_client_factory, parameters
+    ):
+        _arrange_lambda_role(
+            sample_connect_instance, mock_aws_client_factory, parameters=parameters
+        )
+
+        finding = ExcessiveAgencyCheck().safe_execute(
+            make_check_context(instance=sample_connect_instance)
+        )
+
+        assert finding.status is CheckStatus.SKIPPED
+        assert finding.evidence["inspection_complete"] is False
+        assert finding.evidence["unresolved_call_sites"] == [
+            {"flow": "TestFlow", "flow_id": "f1", "action_id": "a1"}
+        ]
+        mock_aws_client_factory.get_lambda_function_resilient.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("action", "expected"),
+        [("connect:DescribeInstance", CheckStatus.SKIPPED), ("iam:CreateRole", CheckStatus.FAIL)],
+    )
+    def test_resolved_targets_are_still_inspected_alongside_unresolved_targets(
+        self, make_check_context, sample_connect_instance, mock_aws_client_factory, action, expected
+    ):
+        _arrange_lambda_role(sample_connect_instance, mock_aws_client_factory)
+        sample_connect_instance.contact_flows[0].content["Actions"].extend(
+            [
+                build_action(
+                    "duplicate", "InvokeLambdaFunction", {"LambdaFunctionARN": _FUNCTION_ARN}
+                ),
+                build_action(
+                    "unresolved", "InvokeLambdaFunction", {"LambdaFunctionARN": "$.External.Target"}
+                ),
+            ]
+        )
+        mock_aws_client_factory.list_role_policies_resilient.return_value = {
+            "PolicyNames": ["test"]
+        }
+        mock_aws_client_factory.get_role_policy_resilient.return_value = {
+            "PolicyDocument": _policy_document(action)
+        }
+
+        finding = ExcessiveAgencyCheck().safe_execute(
+            make_check_context(instance=sample_connect_instance)
+        )
+
+        assert finding.status is expected
+        assert finding.evidence["inspection_complete"] is False
+        assert finding.evidence["lambda_count"] == 1
+        assert finding.evidence["unresolved_call_sites"][0]["action_id"] == "unresolved"
+        assert finding.evidence["evaluated_identity_policies"][0]["policy_name"] == "test"
+        mock_aws_client_factory.get_lambda_function_resilient.assert_called_once_with(_FUNCTION_ARN)
 
     def test_excessive_agency_attached_risky_policy_fail(
         self, make_check_context, sample_connect_instance, mock_aws_client_factory

@@ -26,6 +26,7 @@ export const REQUIRED_FIELDS = {
   ],
   filters: ['default_severity', 'default_status', 'default_disposition'],
   journey: ['entries', 'status'],
+  journey_warning: ['instance_id', 'message'],
   pillar: ['id', 'label'],
   insight: ['type', 'message'],
   recommendation: ['priority', 'title', 'description', 'findings_count'],
@@ -97,5 +98,8 @@ export function contractViolations(data) {
     for (const [key, node] of Object.entries(model.nodes ?? {})) check(node, 'journey_node', `${path}.diagram_model.nodes.${key}`);
     for (const [key, edge] of Object.entries(model.edges ?? {})) check(edge, 'journey_edge', `${path}.diagram_model.edges.${key}`);
   });
+  if (has(data.journey, 'warnings')) {
+    each(data.journey.warnings, 'journey_warning', 'data.journey.warnings');
+  }
   return missing;
 }

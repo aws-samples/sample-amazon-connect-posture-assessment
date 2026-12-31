@@ -78,6 +78,45 @@ export function findingsCsv(findings) {
   return `\ufeff${[header, ...rows].join('\r\n')}`;
 }
 
+export function reportJson(data) {
+  const { service_icon: _icon, ...report } = data;
+  if (!report.scope_instance_id) return JSON.stringify(report, null, 2);
+
+  const {
+    raw_data: _raw,
+    execution_errors: _errors,
+    posture_roadmap: _roadmap,
+    summary: _summary,
+    ...scoped
+  } = report;
+  const { findings, stats } = scoped;
+  const countStatus = (status) => findings.filter((finding) => finding.status === status).length;
+  const summary = {
+    total_checks: stats.total_checks,
+    passed_checks: countStatus('pass'),
+    failed_checks: countStatus('fail'),
+    error_checks: countStatus('error'),
+    skipped_checks: countStatus('skipped'),
+    not_applicable_checks: countStatus('not_applicable'),
+    critical_findings: stats.severity_breakdown.critical,
+    high_findings: stats.severity_breakdown.high,
+    medium_findings: stats.severity_breakdown.medium,
+    low_findings: stats.severity_breakdown.low,
+    registered_checks: stats.registered_checks,
+    journey_findings: stats.journey_findings,
+    control_findings: stats.control_findings,
+    manual_review_findings: stats.manual_review_findings,
+    informational_findings: stats.informational_findings,
+    scored_control_passes: stats.scored_control_passes,
+    scored_control_failures: stats.scored_control_failures,
+    unevaluated_controls: stats.unevaluated_controls,
+    not_applicable_controls: stats.not_applicable_controls,
+    scored_control_numerator: stats.scored_control_numerator,
+    scored_control_denominator: stats.scored_control_denominator,
+  };
+  return JSON.stringify({ ...scoped, summary }, null, 2);
+}
+
 // PNG exports are rasterized from the SVG export, capped so a huge flow can't
 // exhaust browser canvas memory.
 const MAX_PNG_DIMENSION = 8192;

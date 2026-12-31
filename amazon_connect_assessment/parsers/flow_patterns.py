@@ -62,13 +62,17 @@ AGENT_ROUTING_ACTION_TYPES = {
 }
 
 # Transfer action types by classification.
+PHONE_TRANSFER_ACTION_TYPES = {
+    "TransferParticipantToThirdParty",
+    "TransferContactToPhoneNumber",
+    "TransferToPhoneNumber",
+}
 TRANSFER_ACTION_TYPES = {
     "TransferToQueue": "queue",
     "TransferContactToQueue": "queue",
     "TransferToFlow": "flow",
     "TransferContactToFlow": "flow",
-    "TransferContactToPhoneNumber": "phone_number",
-    "TransferToPhoneNumber": "phone_number",
+    **dict.fromkeys(PHONE_TRANSFER_ACTION_TYPES, "phone_number"),
 }
 
 # Substring hints (case-insensitive) keyed by the action type they apply to.

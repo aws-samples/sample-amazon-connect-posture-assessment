@@ -183,19 +183,24 @@ class TestReportGenerator:
                 "mermaid_diagram": "flowchart LR",
             }
         ]
-        sample_assessment_result.journey_map_status = {
-            "reason": "no_phone_numbers",
-            "message": "No inbound phone numbers were found.",
-            "hint": "Assign a phone number to a contact flow.",
-        }
+        sample_assessment_result.journey_map_warnings = [
+            {
+                "instance_id": "test-instance-123",
+                "message": "Voice entries may be missing because ListFlowAssociations failed.",
+            }
+        ]
 
-        path = ReportGenerator().generate_json_report(sample_assessment_result, str(tmp_path))
+        generator = ReportGenerator()
+        path = generator.generate_json_report(sample_assessment_result, str(tmp_path))
 
         with open(path, encoding="utf-8") as report_file:
             report_data = json.load(report_file)
 
         assert report_data["journey_map_entries"] == sample_assessment_result.journey_map_entries
-        assert report_data["journey_map_status"] == sample_assessment_result.journey_map_status
+        assert report_data["journey_map_status"] is None
+        assert report_data["journey_map_warnings"] == sample_assessment_result.journey_map_warnings
+        html = generator.generate_html_report(sample_assessment_result)
+        assert _cloudscape_data(html)["journey"]["warnings"] == report_data["journey_map_warnings"]
 
     def test_html_report_resource_id_shows_instance_alias(self, sample_assessment_result):
         """

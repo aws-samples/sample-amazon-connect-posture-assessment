@@ -4,6 +4,8 @@ Tests for contact-flow security checks (Task 5 / Requirements 20-23, 26, 39).
 These checks consume the parser so we build flow JSON using conftest helpers.
 """
 
+import pytest
+
 from amazon_connect_assessment.checks.contact_flow_security_checks import (
     DynamicPromptInjectionCheck,
     ExternalTransferTollFraudCheck,
@@ -469,13 +471,31 @@ class TestLambdaResponseValidation:
 
 
 class TestExternalTransferTollFraud:
-    def test_dynamic_transfer_fails(self, make_check_context, sample_connect_instance):
+    @pytest.mark.parametrize(
+        "destination",
+        [
+            "$.Attributes.DestNumber",
+            {"Value": "$.Attributes.DestNumber"},
+            {"StaticValue": {"Value": "$['Attributes']['DestNumber']"}},
+        ],
+        ids=["string", "wrapped", "nested"],
+    )
+    @pytest.mark.parametrize(
+        ("action_type", "destination_key"),
+        [
+            ("TransferContactToPhoneNumber", "PhoneNumber"),
+            ("TransferParticipantToThirdParty", "ThirdPartyPhoneNumber"),
+        ],
+    )
+    def test_dynamic_transfer_fails(
+        self, make_check_context, sample_connect_instance, action_type, destination_key, destination
+    ):
         flow = build_contact_flow(
             [
                 build_action(
                     "a1",
-                    "TransferContactToPhoneNumber",
-                    {"PhoneNumber": "$.Attributes.DestNumber"},
+                    action_type,
+                    {destination_key: destination},
                 )
             ]
         )
@@ -483,6 +503,13 @@ class TestExternalTransferTollFraud:
         finding = ExternalTransferTollFraudCheck().execute(make_check_context(instance=inst))
         assert finding.status == CheckStatus.FAIL
         assert finding.severity.value == "critical"
+        assert finding.evidence["dynamic_transfers"][0]["dynamic_source"] in {
+            "$.Attributes.DestNumber",
+            "$['Attributes']['DestNumber']",
+        }
+        assert finding.evidence["static_transfers"] == 0
+        assert finding.evidence["validation_assessed"] is False
+        assert "without validation" not in finding.description
 
     def test_static_transfer_passes(self, make_check_context, sample_connect_instance):
         flow = build_contact_flow(
@@ -490,13 +517,34 @@ class TestExternalTransferTollFraud:
                 build_action(
                     "a1",
                     "TransferContactToPhoneNumber",
-                    {"PhoneNumber": "+18005551234"},
+                    {"PhoneNumber": {"Value": "+18005551234"}},
                 )
             ]
         )
         inst = _instance_with_flow(sample_connect_instance, flow)
         finding = ExternalTransferTollFraudCheck().execute(make_check_context(instance=inst))
         assert finding.status == CheckStatus.PASS
+        assert finding.evidence["static_transfers"] == 1
+
+    def test_unknown_transfer_destination_is_skipped(
+        self, make_check_context, sample_connect_instance
+    ):
+        flow = build_contact_flow(
+            [
+                build_action(
+                    "a1",
+                    "TransferParticipantToThirdParty",
+                    {"ThirdPartyPhoneNumber": {"UnrecognizedField": "unknown"}},
+                )
+            ]
+        )
+        inst = _instance_with_flow(sample_connect_instance, flow)
+        finding = ExternalTransferTollFraudCheck().execute(make_check_context(instance=inst))
+        assert finding.status is CheckStatus.SKIPPED
+        assert finding.evidence["unresolved_transfers"] == [
+            {"flow": "TestFlow", "flow_id": "f1", "action_id": "a1"}
+        ]
+        assert finding.evidence["static_transfers"] == 0
 
 
 # --- Sensitive data in attributes (sec-sensitive-data-001) ---

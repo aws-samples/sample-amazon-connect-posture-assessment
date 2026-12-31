@@ -26,6 +26,7 @@ from amazon_connect_assessment.checks.security_checks import (
 from amazon_connect_assessment.models import (
     CheckStatus,
     ContactFlow,
+    Integration,
     Queue,
     RoutingProfile,
     SecurityProfile,
@@ -224,3 +225,95 @@ class TestInefficientCheckOriginal:
             make_check_context(instance=sample_connect_instance)
         )
         assert f.status == CheckStatus.PASS
+
+    @staticmethod
+    def _balanced(instance):
+        instance.users = [
+            User(id="u1", arn="a", username="u1", routing_profile_id="rp1"),
+            User(id="u2", arn="a", username="u2", routing_profile_id="rp1"),
+        ]
+        instance.routing_profiles = [RoutingProfile(id="rp1", arn="a", name="RP")]
+        instance.queues = [Queue(id="q1", arn="a", name="Q")]
+        instance.contact_flows = [
+            ContactFlow(id="cf1", arn="a", name="F", type="CONTACT_FLOW", state="ACTIVE")
+        ]
+
+    def test_many_lex_v2_aliases_do_not_fail(self, make_check_context, sample_connect_instance):
+        # Regression: Lex V2 discovery adds one "lex" integration per associated
+        # alias, which used to trip the removed ">3 per type" heuristic.
+        self._balanced(sample_connect_instance)
+        sample_connect_instance.integrations = [
+            Integration(
+                integration_type="lex",
+                resource_arn=f"arn:aws:lex:us-east-1:111122223333:bot-alias/BOT{i // 3}/A{i}",
+                resource_id=f"A{i}",
+                configuration={"lex_version": "V2"},
+            )
+            for i in range(6)
+        ] + [
+            Integration(
+                integration_type="lambda",
+                resource_arn=f"arn:aws:lambda:us-east-1:111122223333:function:fn{i}",
+                resource_id=f"fn{i}",
+                configuration={},
+            )
+            for i in range(5)
+        ]
+        f = InefficientResourceAllocationCheck().execute(
+            make_check_context(instance=sample_connect_instance)
+        )
+        assert f.status == CheckStatus.PASS
+        assert "integrations" not in f.description
+        assert f.evidence["integrations_count"] == 11
+        assert f.evidence["integration_types"] == {"lex": 6, "lambda": 5}
+        assert f.evidence["integration_inventory_complete"] is True
+
+    def test_incomplete_integration_inventory_does_not_skip(
+        self, make_check_context, sample_connect_instance
+    ):
+        self._balanced(sample_connect_instance)
+        sample_connect_instance.integrations = []
+        sample_connect_instance.integration_inventory_incomplete = True
+        f = InefficientResourceAllocationCheck().execute(
+            make_check_context(instance=sample_connect_instance)
+        )
+        assert f.status == CheckStatus.PASS
+        assert f.evidence["integration_inventory_complete"] is False
+
+
+def _standard_queue_instance(instance, users, queues, flows):
+    instance.users = [
+        User(id=f"u{i}", arn="a", username=f"u{i}", routing_profile_id="rp1") for i in range(users)
+    ]
+    instance.routing_profiles = [RoutingProfile(id="rp1", arn="a", name="RP")]
+    instance.queues = [Queue(id=f"q{i}", arn="a", name=f"Q{i}") for i in range(queues)]
+    instance.contact_flows = [
+        ContactFlow(id=f"f{i}", arn="a", name=f"F{i}", type="CONTACT_FLOW", state="ACTIVE")
+        for i in range(flows)
+    ]
+    instance.integrations = []
+    return instance
+
+
+@pytest.mark.parametrize(
+    ("users", "queues", "flows", "check_oversized"),
+    # skills-queues skips the oversized assertion: 25 queues on one routing
+    # profile still trips its retained queue-to-routing-profile ratio.
+    [(25, 2, 10, True), (25, 2, 60, True), (11, 1, 10, True), (10, 25, 10, False)],
+    ids=["many-users-few-queues", "many-modular-flows", "one-shared-queue", "skills-queues"],
+)
+def test_standard_queue_ratios_do_not_fail_cost_checks(
+    make_check_context, sample_connect_instance, users, queues, flows, check_oversized
+):
+    # Regression: STANDARD-only queue discovery exposed headcount-per-queue
+    # and flow-count thresholds that failed ordinary, fully assigned instances.
+    instance = _standard_queue_instance(sample_connect_instance, users, queues, flows)
+    context = make_check_context(instance=instance)
+
+    inefficient = InefficientResourceAllocationCheck().execute(context)
+    oversized = OversizedConfigurationCheck().execute(context)
+
+    assert inefficient.status == CheckStatus.PASS, inefficient.description
+    if check_oversized:
+        assert oversized.status == CheckStatus.PASS, oversized.description
+    assert inefficient.evidence["user_to_queue_ratio"] == users / queues

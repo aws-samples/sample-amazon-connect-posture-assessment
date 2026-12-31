@@ -22,10 +22,24 @@ import {
   safeHref,
   scopeReportData,
 } from '../src/data.js';
-import { downloadSvgAsPng, findingsCsv, pngOutputSize, safeFilenamePart } from '../src/download.js';
+import { downloadSvgAsPng, findingsCsv, pngOutputSize, reportJson, safeFilenamePart } from '../src/download.js';
 
 const FIXTURE_TEXT = readFileSync(new URL('./fixtures/report-data.json', import.meta.url), 'utf8');
 const fixture = () => JSON.parse(FIXTURE_TEXT);
+
+function twoInstanceReport() {
+  const data = fixture();
+  const second = { ...data.instances[0], id: 'i-0002', alias: 'backup', display_name: "'backup' (i-0002)" };
+  data.instances.push(second);
+  const base = { ...data.findings[1], resource_id: 'i-0002' };
+  data.findings.push(
+    { ...base, key: '2', instance_id: 'i-0002', instance: 'backup', status: 'pass', score_classification: 'scored_pass', severity: 'low' },
+    { ...base, key: '3', instance_id: 'i-0002', instance: 'backup', status: 'fail', disposition: 'manual_review', score_classification: 'non_scoring', severity: 'medium' },
+    { ...base, key: '4', instance_id: 'i-0002', instance: 'backup', status: 'error', disposition: 'control', score_classification: 'unevaluated_control', severity: 'high' },
+  );
+  data.journey.entries.push({ ...data.journey.entries[0], instance_id: 'i-0002', instance_display_name: 'backup', phone_number: '+18005550200' });
+  return data;
+}
 
 // Minimal stand-in for the page: loadReportData only needs getElementById().textContent.
 function withIsland(textContent) {
@@ -35,6 +49,31 @@ function withIsland(textContent) {
 }
 afterEach(() => {
   delete globalThis.document;
+});
+
+describe('reportJson', () => {
+  it('exports selected-instance records and counts, and keeps assessment-wide data in the full export', () => {
+    const data = twoInstanceReport();
+    data.raw_data = '{"private_instance":"i-0001"}';
+    data.execution_errors = ['An error in i-0001'];
+    data.posture_roadmap = { security: { instance_id: 'i-0001' } };
+    const all = JSON.parse(reportJson(data));
+    const selected = JSON.parse(reportJson(scopeReportData(data, 'i-0002')));
+    assert.deepEqual(all.summary, data.summary);
+    assert.deepEqual(all.instances, data.instances);
+    for (const key of ['raw_data', 'execution_errors', 'posture_roadmap']) {
+      assert.deepEqual(all[key], data[key]);
+      assert.equal(key in selected, false);
+    }
+    assert.deepEqual(selected.instances.map((instance) => instance.id), ['i-0002']);
+    assert.ok(selected.findings.length > 0);
+    assert.ok(selected.findings.every((finding) => finding.instance_id === 'i-0002'));
+    assert.ok(selected.journey.entries.every((entry) => entry.instance_id === 'i-0002'));
+    assert.equal(selected.summary.total_checks, selected.findings.length);
+    assert.equal(selected.summary.passed_checks, selected.findings.filter((f) => f.status === 'pass').length);
+    assert.equal(selected.summary.scored_control_denominator, selected.stats.scored_control_denominator);
+    assert.doesNotMatch(findingsCsv(selected.findings), /i-0001/);
+  });
 });
 
 describe('findingsCsv', () => {
@@ -196,6 +235,14 @@ describe('report data contract', () => {
     assert.deepEqual(contractViolations(fixture()), []);
   });
 
+  it('validates journey warnings when present and accepts older data', () => {
+    const data = fixture();
+    delete data.journey.warnings;
+    assert.deepEqual(contractViolations(data), []);
+    data.journey.warnings = [{ instance_id: 'i-0001' }];
+    assert.deepEqual(contractViolations(data), ['data.journey.warnings[0].message']);
+  });
+
   it('detects missing nested fields with their path', () => {
     const data = fixture();
     delete data.findings[0].description_html;
@@ -354,20 +401,6 @@ describe('markdown rendering', () => {
 });
 
 describe('report instance scope', () => {
-  function twoInstanceReport() {
-    const data = fixture();
-    const second = { ...data.instances[0], id: 'i-0002', alias: 'backup', display_name: "'backup' (i-0002)" };
-    data.instances.push(second);
-    const base = data.findings[1];
-    data.findings.push(
-      { ...base, key: '2', instance_id: 'i-0002', instance: 'backup', status: 'pass', score_classification: 'scored_pass', severity: 'low' },
-      { ...base, key: '3', instance_id: 'i-0002', instance: 'backup', status: 'fail', disposition: 'manual_review', score_classification: 'non_scoring', severity: 'medium' },
-      { ...base, key: '4', instance_id: 'i-0002', instance: 'backup', status: 'error', disposition: 'control', score_classification: 'unevaluated_control', severity: 'high' },
-    );
-    data.journey.entries.push({ ...data.journey.entries[0], instance_id: 'i-0002', instance_display_name: 'backup', phone_number: '+18005550200' });
-    return data;
-  }
-
   it('derives findings, journeys, aggregates, charts, insights and recommendations without mutation', () => {
     const data = twoInstanceReport();
     const before = structuredClone(data);
@@ -400,6 +433,36 @@ describe('report instance scope', () => {
     assert.equal(scoped.stats.total_checks, 3);
     assert.equal(scoped.stats.journey_findings, 1);
     assert.equal(scoped.stats.registered_checks, 2);
+  });
+
+  it('keeps journey coverage warnings with the affected instance', () => {
+    const data = twoInstanceReport();
+    const warning = { instance_id: 'i-0002', message: 'Voice entries may be missing.' };
+    data.journey.warnings = [warning];
+
+    assert.deepEqual(scopeReportData(data, 'all').journey.warnings, [warning]);
+    assert.deepEqual(scopeReportData(data, 'i-0001').journey.warnings, []);
+    assert.deepEqual(scopeReportData(data, 'i-0002').journey.warnings, [warning]);
+  });
+
+  it('keeps an aggregate journey diagnosis outside individual scopes', () => {
+    const data = twoInstanceReport();
+    const warning = { instance_id: 'i-0002', message: 'Voice entries may be missing.' };
+    const status = { reason: 'list_phone_numbers_denied', message: 'Voice listing denied.' };
+    data.journey = { entries: [], status, warnings: [warning] };
+
+    assert.equal(scopeReportData(data, 'all').journey.status, status);
+    assert.equal(scopeReportData(data, 'i-0001').journey.status, null);
+    assert.deepEqual(scopeReportData(data, 'i-0001').journey.warnings, []);
+    assert.equal(scopeReportData(data, 'i-0002').journey.status, null);
+    assert.deepEqual(scopeReportData(data, 'i-0002').journey.warnings, [warning]);
+
+    data.journey.status = { reason: 'skipped_by_config', message: 'Flow analysis skipped.' };
+    assert.equal(scopeReportData(data, 'i-0001').journey.status, data.journey.status);
+
+    data.instances = data.instances.slice(0, 1);
+    data.journey.status = status;
+    assert.equal(scopeReportData(data, 'i-0001').journey.status, status);
   });
 
   it('includes unattributed findings only in All scope and exposes their policy', () => {

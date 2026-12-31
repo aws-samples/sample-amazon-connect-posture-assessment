@@ -105,11 +105,32 @@ class TestValidateConfiguration:
 
 
 class TestDiscoveryNotFound:
-    def test_missing_instance_is_recorded_as_execution_error(self):
+    def test_target_disappeared_after_validation(self):
         engine = _engine(_factory([{"Id": OTHER}]))
 
-        assert engine.discover_instances() == []
-        assert any(TARGET in e for e in engine.get_execution_errors())
+        with pytest.raises(ValueError, match=f"{TARGET} not found in us-west-2"):
+            engine.discover_instances()
+
+    def test_target_that_cannot_be_described_fails_discovery(self):
+        factory = _factory([{"Id": TARGET}])
+        factory.describe_connect_instance_resilient.side_effect = RuntimeError("AccessDenied")
+
+        with pytest.raises(RuntimeError, match=f"Failed to get details for instance {TARGET}"):
+            _engine(factory).discover_instances()
+
+    def test_list_instances_repeated_token_stops_discovery(self):
+        factory = _factory([])
+        factory.list_connect_instances_resilient.return_value = {
+            "InstanceSummaryList": [],
+            "NextToken": "repeated",
+        }
+
+        with pytest.raises(
+            RuntimeError, match="ListInstances returned a repeated pagination token"
+        ):
+            _engine(factory).discover_instances()
+
+        assert factory.list_connect_instances_resilient.call_count == 2
 
 
 class TestInstanceIdArgument:

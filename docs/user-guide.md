@@ -14,6 +14,7 @@ operations, and CI/CD usage. For configuration keys, see
   - [Repository workspace](#repository-workspace)
   - [AWS CloudShell](#aws-cloudshell)
   - [Contributor dependencies](#contributor-dependencies)
+- [AWS partition support](#aws-partition-support)
 - [AWS Access](#aws-access)
 - [Running Assessments](#running-assessments)
 - [Report Operations](#report-operations)
@@ -137,6 +138,24 @@ python -m amazon_connect_assessment.cli --help
 ```
 
 For installation failures, see [troubleshooting.md](troubleshooting.md).
+
+## AWS partition support
+
+This assessment release targets the commercial AWS partition (`aws`) in
+Regions that offer Amazon Connect Customer. Live end-to-end release testing
+covered US East (N. Virginia) (`us-east-1`).
+
+| Partition | Assessment release scope |
+|---|---|
+| AWS GovCloud (US) (`aws-us-gov`) | Unsupported and uncertified. Amazon Connect Customer is available in AWS GovCloud (US-West) (`us-gov-west-1`). This assessment has no end-to-end validation in that partition. |
+| AWS China (`aws-cn`) | Unsupported and uncertified. AWS lists no Amazon Connect Customer endpoint in the China (Beijing) or China (Ningxia) Region. |
+
+Local tests cover partition-aware ARN formatting for ASFF exports. Other
+assessment behavior depends on the availability of Connect features and the
+supporting AWS APIs in the target Region and partition.
+
+See [Amazon Connect Customer endpoints and quotas](https://docs.aws.amazon.com/general/latest/gr/connect_region.html)
+and [feature availability by Region](https://docs.aws.amazon.com/connect/latest/adminguide/regions.html).
 
 ## AWS Access
 
@@ -373,6 +392,9 @@ on any channel.
   that starts contacts on a channel without being reachable from that
   channel's associations is mapped as an *observed* entry point. Queue, hold,
   and whisper flows are never treated as entry points.
+  Reachability follows static flow transfers whether the target is stored as
+  a flow ID or a contact flow ARN. Starts on a sub-flow already reachable for
+  that channel do not create a second entry.
 - **Channel-appropriate scoring.** Each journey is scored with its channel's
   rules. Authentication and self-service containment apply to voice and chat;
   callback offers to voice only; dead ends to every channel. A finding names
@@ -395,12 +417,12 @@ on any channel.
   between entry points on any channel, zoom and fit without distorting the layout, open a
   node and connector inspector, and export SVG, PNG, or an editable draw.io
   diagram.
-- **Map coverage requires a claimed phone number.** The HTML map adds an
-  instance's SMS, WhatsApp, email, and observed entry points only after it lists
-  that instance's claimed phone numbers and their voice flow associations. An
-  instance with no claimed phone number, or where `ListPhoneNumbersV2` or
-  `ListFlowAssociations` fails, has no map entries even if it has email or chat
-  entry points. Journey findings are not affected: they cover every channel.
+- **Every channel reaches the map.** The HTML map renders each entry point that
+  targets a readable contact flow, independent of phone-number coverage. An
+  instance with no claimed phone number still contributes its SMS, WhatsApp,
+  email, and observed entry points, and a failed or denied `ListPhoneNumbersV2`
+  or voice `ListFlowAssociations` lookup leaves available entries visible and
+  adds a notice that voice entries may be missing for the affected instance.
 
 No separate web service or launcher is required — the map is part of the
 standard HTML report. Finding evidence masks phone numbers to the last four
@@ -433,12 +455,13 @@ values.
 
 ### Export scope
 
-The top-level **Export** menu has intentionally different scope rules:
+The top-level **Export** menu follows **Report scope**:
 
-- **Full report data (JSON)** exports the complete embedded report across all
-  instances, independent of the current scope and findings filter.
-- **All findings, all instances (CSV)** exports every embedded finding,
-  independent of the current scope and findings filter.
+- **Report data for selected scope (JSON)** exports scoped findings, counts,
+  and journeys. Select **All instances** for the full download, including the
+  assessment-wide raw data, execution errors, and posture roadmap when present.
+- **Findings for selected scope (CSV)** exports every finding in the selected
+  report scope, independent of the findings table filter.
 - **Print scoped report / save as PDF** prints every finding in the current
   instance scope, independent of the on-screen filter and pagination. At **All
   instances**, it prints all instances.
@@ -521,10 +544,11 @@ python -m amazon_connect_assessment.cli \
   --output-dir ./reports
 ```
 
-The command prints resolved, new, and persistent failed controls, plus resolved
-and new manual-review candidates. Informational records are excluded. `--diff`
-always writes a current JSON report to the output directory for the comparison,
-even when `json` is not in `--output-format`.
+The command prints changes to confirmed failures and manual-review candidates.
+A matching current `PASS` resolves a baseline failure, `NOT_APPLICABLE` marks it
+no longer applicable, and missing or incomplete evaluation leaves it
+unverified. `--diff` always writes a current JSON report to the output
+directory for the comparison, even when `json` is not in `--output-format`.
 
 ## CI/CD
 

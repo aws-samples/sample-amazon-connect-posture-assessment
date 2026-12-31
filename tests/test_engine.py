@@ -367,6 +367,38 @@ class TestAssessmentEngine:
         assert parsed_data["data"] == "value"
         assert parsed_data["assessment_id"] == "test-id"
 
+    def test_failed_checkpoint_write_preserves_previous_snapshot(
+        self, assessment_engine, tmp_path, caplog
+    ):
+        assessment_engine._assessment_id = "test-id"
+        assessment_engine.checkpoint_dir = str(tmp_path)
+        assessment_engine._save_checkpoint({"phase": "discovered"})
+        checkpoint = tmp_path / "assessment_checkpoint_test-id.json"
+        previous = checkpoint.read_bytes()
+        visible_during_write = []
+
+        def fail_mid_write(data, stream, **kwargs):
+            stream.write('{"phase":')
+            stream.flush()
+            visible_during_write.append(checkpoint.read_bytes())
+            raise OSError("checkpoint write interrupted")
+
+        with patch("amazon_connect_assessment.engine.json.dump", side_effect=fail_mid_write):
+            assessment_engine._save_checkpoint({"phase": "analyzed"})
+
+        assert visible_during_write == [previous]
+        assert checkpoint.read_bytes() == previous
+        assert list(tmp_path.iterdir()) == [checkpoint]
+        assert "Failed to save checkpoint: checkpoint write interrupted" in caplog.text
+
+        previous_link = tmp_path / "previous.json"
+        previous_link.hardlink_to(checkpoint)
+        assessment_engine._save_checkpoint({"phase": "analyzed"})
+
+        assert json.loads(checkpoint.read_bytes())["phase"] == "analyzed"
+        assert previous_link.read_bytes() == previous
+        assert set(tmp_path.iterdir()) == {checkpoint, previous_link}
+
     @patch(
         "builtins.open",
         new_callable=mock_open,

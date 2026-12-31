@@ -21,7 +21,6 @@ from .checks.mvp_remediation_enricher import enrich_finding
 from .engine import AssessmentEngine
 from .models import (
     AssessmentResult,
-    AssessmentSummary,
     ConnectInstance,
     Finding,
 )
@@ -99,10 +98,10 @@ class ParallelAssessmentEngine(AssessmentEngine):
         """
         self._start_time = time.time()
         self._execution_errors.clear()
+        self._journey_entry_points.clear()
         with self._stats_lock:
-            self._execution_stats = {
-                k: 0 if isinstance(v, (int, float)) else v for k, v in self._execution_stats.items()
-            }
+            self._execution_stats = dict.fromkeys(self._execution_stats, 0)
+            self._execution_stats["fastest_check"] = float("inf")
         # Reset progress counters so re-running the same engine instance
         # (e.g. a resumed or repeated assessment) starts from 0/N instead
         # of carrying over the previous run's completed count, which could
@@ -123,6 +122,7 @@ class ParallelAssessmentEngine(AssessmentEngine):
         )
 
         try:
+            self._save_checkpoint({"phase": "started"})
             # Discover Connect instances
             # The instance count is needed to calculate the workflow-step
             # denominator, so discovery cannot be emitted as a numbered step
@@ -133,7 +133,9 @@ class ParallelAssessmentEngine(AssessmentEngine):
 
             if not instances:
                 self.logger.warning("No Connect instances found")
-                return self._create_empty_result(assessment_id)
+                result = self._create_final_result(assessment_id, [], [])
+                self._cleanup_checkpoint()
+                return result
 
             # Initialize progress tracking
             self._initialize_parallel_progress_tracking(instances)
@@ -153,12 +155,14 @@ class ParallelAssessmentEngine(AssessmentEngine):
             execution_time = time.time() - self._start_time
             self._log_performance_stats(execution_time)
 
+            self._cleanup_checkpoint()
             return result
 
         except Exception as e:
             error_msg = f"Parallel assessment failed: {str(e)}"
             self.logger.error(error_msg)
             self._execution_errors.append(error_msg)
+            self._save_checkpoint({"phase": "failed", "error": error_msg})
             raise
 
     def _initialize_parallel_progress_tracking(self, instances: List[ConnectInstance]) -> None:
@@ -167,8 +171,8 @@ class ParallelAssessmentEngine(AssessmentEngine):
         self._total_checks_planned = len(instances) * checks_per_instance
         self._execution_stats["total_checks"] = self._total_checks_planned
 
-        # Calculate total steps: discovery + analysis + checks + finalization
-        self._total_steps = 1 + len(instances) + self._total_checks_planned + 1
+        # Discovery, analysis start, each analyzed instance, checks start and finalization.
+        self._total_steps = 4 + len(instances)
         self._current_step = 1  # Already completed discovery
 
     def _analyze_instances_parallel(
@@ -198,12 +202,12 @@ class ParallelAssessmentEngine(AssessmentEngine):
                 try:
                     analyzed_instance = future.result()
                     analyzed_instances.append(analyzed_instance)
-                    self._update_progress(f"Analyzed instance {instance.instance_id}")
                 except Exception as e:
                     error_msg = f"Failed to analyze instance {instance.instance_id}: {str(e)}"
                     self.logger.error(error_msg)
                     self._execution_errors.append(error_msg)
                     analyzed_instances.append(instance)  # Include original instance
+                self._update_progress(f"Analysis finished for instance {instance.instance_id}")
 
         return analyzed_instances
 
@@ -268,11 +272,11 @@ class ParallelAssessmentEngine(AssessmentEngine):
                     try:
                         finding = future.result()
                         batch_findings.append(finding)
-                        self._update_check_progress(check.check_id, instance.instance_id)
                     except Exception as e:
                         error_msg = f"Check {check.check_id} failed for instance {instance.instance_id}: {str(e)}"
                         self.logger.error(error_msg)
                         self._execution_errors.append(error_msg)
+                    self._update_check_progress()
 
                 all_findings.extend(batch_findings)
 
@@ -340,7 +344,7 @@ class ParallelAssessmentEngine(AssessmentEngine):
             self.logger.error(f"Check execution failed: {str(e)}")
             raise
 
-    def _update_check_progress(self, check_id: str, instance_id: str) -> None:
+    def _update_check_progress(self) -> None:
         """Thread-safe progress update for individual check completion."""
         with self._progress_lock:
             self._completed_checks += 1
@@ -353,44 +357,10 @@ class ParallelAssessmentEngine(AssessmentEngine):
             if (
                 self._completed_checks % 10 == 0 or progress_pct >= 100
             ):  # Update every 10 checks or at completion
-                self._update_progress(
+                self.logger.info(
                     f"Completed {self._completed_checks}/{self._total_checks_planned} "
                     f"registered checks ({progress_pct:.1f}%)"
                 )
-
-    def _create_empty_result(self, assessment_id: str) -> AssessmentResult:
-        """Create an empty assessment result when no instances are found."""
-        # See AssessmentEngine._generate_metadata for why both the top-level
-        # and config["aws"] locations are checked — the CLI stores region
-        # under config["aws"]["region"], not at the top level.
-        account_id = self.config.get("account_id") or self.config.get("aws", {}).get(
-            "account_id", "unknown"
-        )
-        region = self.config.get("region") or self.config.get("aws", {}).get("region", "unknown")
-        journey_map_entries, journey_map_status = self._compute_journey_map([])
-        return AssessmentResult(
-            assessment_id=assessment_id,
-            timestamp=datetime.now(timezone.utc),
-            account_id=account_id or "unknown",
-            region=region or "unknown",
-            instances=[],
-            findings=[],
-            summary=AssessmentSummary(
-                total_checks=0,
-                passed_checks=0,
-                failed_checks=0,
-                error_checks=0,
-                skipped_checks=0,
-                critical_findings=0,
-                high_findings=0,
-                medium_findings=0,
-                low_findings=0,
-            ),
-            metadata=self._generate_metadata(),
-            execution_errors=self._execution_errors.copy(),
-            journey_map_entries=journey_map_entries,
-            journey_map_status=journey_map_status,
-        )
 
     def _create_final_result(
         self,
@@ -401,29 +371,28 @@ class ParallelAssessmentEngine(AssessmentEngine):
         """Create the final assessment result with all data."""
         findings = self._finalize_findings(findings, instances)
         summary = self._generate_summary(findings)
-        metadata = self._generate_metadata()
+        metadata = self._generate_metadata(instances)
 
-        # Extract account and region info
+        # Extract account info
         account_id = metadata.aws_account_id
-        region = metadata.aws_region
 
         if account_id == "unknown" and instances:
             account_id = self._extract_account_from_instances(instances)
-        if region == "unknown" and instances:
-            region = self._extract_region_from_instances(instances)
 
         # Same journey-map computation as the sequential path — inherited
         # from AssessmentEngine._compute_journey_map. Gated by the
         # skip_flow_analysis config knob and returns a diagnostic status
         # so the report can explain an empty map instead of silently
         # hiding the section.
-        journey_map_entries, journey_map_status = self._compute_journey_map(instances)
+        journey_map_entries, journey_map_status, journey_map_warnings = self._compute_journey_map(
+            instances
+        )
 
         return AssessmentResult(
             assessment_id=assessment_id,
             timestamp=datetime.now(timezone.utc),
             account_id=account_id,
-            region=region,
+            region=metadata.aws_region,
             instances=instances,
             findings=findings,
             summary=summary,
@@ -431,6 +400,7 @@ class ParallelAssessmentEngine(AssessmentEngine):
             execution_errors=self._execution_errors.copy(),
             journey_map_entries=journey_map_entries,
             journey_map_status=journey_map_status,
+            journey_map_warnings=journey_map_warnings,
         )
 
     def _extract_account_from_instances(self, instances: List[ConnectInstance]) -> str:
@@ -442,17 +412,6 @@ class ParallelAssessmentEngine(AssessmentEngine):
                     return arn_parts[4]
         except Exception as e:
             self.logger.debug(f"Could not extract account ID: {str(e)}")
-        return "unknown"
-
-    def _extract_region_from_instances(self, instances: List[ConnectInstance]) -> str:
-        """Extract AWS region from instance ARNs."""
-        try:
-            if instances and instances[0].instance_arn:
-                arn_parts = instances[0].instance_arn.split(":")
-                if len(arn_parts) >= 4:
-                    return arn_parts[3]
-        except Exception as e:
-            self.logger.debug(f"Could not extract region: {str(e)}")
         return "unknown"
 
     def _log_performance_stats(self, total_execution_time: float) -> None:

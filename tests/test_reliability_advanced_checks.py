@@ -8,6 +8,7 @@ routing).
 
 import json
 
+import pytest
 from botocore.exceptions import ClientError
 
 from amazon_connect_assessment.aws_client_factory import AWSClientFactory
@@ -840,6 +841,31 @@ class TestACGRPhoneNumberBindingCheck:
         assert finding.evidence["total_numbers_on_tdgs"] == 2
         assert finding.status == CheckStatus.PASS
 
+    @pytest.mark.parametrize("failed_target", ["instance", "tdg"])
+    def test_incomplete_target_listing_is_skipped(
+        self, failed_target, make_check_context, mock_aws_client_factory
+    ):
+        _wire(mock_aws_client_factory)
+        context = make_check_context()
+        tdg_arn = "arn:aws:connect:us-east-1:1:traffic-distribution-group/tdg-1"
+        failed_arn = context.instance.instance_arn if failed_target == "instance" else tdg_arn
+
+        def respond(client, operation, service, **kwargs):
+            if operation == "list_traffic_distribution_groups":
+                return {"TrafficDistributionGroupSummaryList": [{"Id": "tdg-1", "Arn": tdg_arn}]}
+            if operation == "list_phone_numbers_v2":
+                if kwargs["TargetArn"] == failed_arn:
+                    raise RuntimeError("inventory read failed")
+                return {"ListPhoneNumbersSummaryList": [{"PhoneNumberId": "phone-1"}]}
+            return {}
+
+        mock_aws_client_factory.call_api_with_resilience.side_effect = respond
+
+        finding = ACGRPhoneNumberBindingCheck().execute(context)
+
+        assert finding.status == CheckStatus.SKIPPED
+        assert finding.evidence["analysis_complete"] is False
+
     def test_some_numbers_on_instance_fails(self, make_check_context, mock_aws_client_factory):
         _wire(mock_aws_client_factory)
         tdg_arn = "arn:aws:connect:us-east-1:1:traffic-distribution-group/tdg-1"
@@ -1078,6 +1104,38 @@ class TestCarrierDiversityCheck:
         finding = CarrierDiversityCheck().execute(make_check_context())
         assert finding.status == CheckStatus.PASS
 
+    def test_collects_countries_from_all_pages(self, make_check_context, mock_aws_client_factory):
+        _wire(mock_aws_client_factory)
+        mock_aws_client_factory.call_api_with_resilience.side_effect = [
+            {
+                "ListPhoneNumbersSummaryList": [{"PhoneNumberCountryCode": "US"}],
+                "NextToken": "next",
+            },
+            {"ListPhoneNumbersSummaryList": [{"PhoneNumberCountryCode": "GB"}]},
+        ]
+
+        finding = CarrierDiversityCheck().execute(make_check_context())
+
+        assert finding.status == CheckStatus.PASS
+        assert finding.evidence["country_distribution"] == {"US": 1, "GB": 1}
+
+    @pytest.mark.parametrize("repeated_token", [True, False])
+    def test_incomplete_pagination_is_skipped(
+        self, repeated_token, make_check_context, mock_aws_client_factory
+    ):
+        _wire(mock_aws_client_factory)
+        mock_aws_client_factory.call_api_with_resilience.side_effect = [
+            {"NextToken": "same" if repeated_token else f"page-{page}"} for page in range(20)
+        ]
+
+        finding = CarrierDiversityCheck().execute(make_check_context())
+
+        assert finding.status == CheckStatus.SKIPPED
+        assert finding.evidence["analysis_complete"] is False
+        assert mock_aws_client_factory.call_api_with_resilience.call_count == (
+            2 if repeated_token else 20
+        )
+
     def test_no_numbers_passes(self, make_check_context, mock_aws_client_factory):
         _wire(mock_aws_client_factory)
         mock_aws_client_factory.call_api_with_resilience.return_value = {
@@ -1137,13 +1195,15 @@ class TestHardcodedRoutingCheck:
         finding = HardcodedRoutingCheck().execute(make_check_context(instance=inst))
         assert finding.status == CheckStatus.PASS
 
-    def test_few_hardcoded_is_acceptable(self, make_check_context, sample_connect_instance):
+    def test_native_transfer_reports_masked_literal(
+        self, make_check_context, sample_connect_instance
+    ):
         flow = build_contact_flow(
             [
                 build_action(
                     "a1",
-                    "TransferContactToPhoneNumber",
-                    {"PhoneNumber": "+18005551234"},
+                    "TransferParticipantToThirdParty",
+                    {"ThirdPartyPhoneNumber": "+18005551234"},
                 )
             ]
         )
@@ -1151,6 +1211,8 @@ class TestHardcodedRoutingCheck:
         finding = HardcodedRoutingCheck().execute(make_check_context(instance=inst))
         # One observed literal is still an informational PASS.
         assert finding.status == CheckStatus.PASS
+        assert finding.evidence["hardcoded_count"] == 1
+        assert finding.evidence["hardcoded_details"][0]["hardcoded_value"] == "***1234"
 
     def test_sample_flows_excluded_from_hardcoded_count(
         self, make_check_context, sample_connect_instance

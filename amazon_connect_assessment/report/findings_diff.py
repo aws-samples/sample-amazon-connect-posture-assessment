@@ -28,6 +28,10 @@ class DiffResult:
     manual_review_persistent: List[Dict[str, Any]] = field(default_factory=list)
     baseline_manual_review_total: int = 0
     current_manual_review_total: int = 0
+    no_longer_applicable: List[Dict[str, Any]] = field(default_factory=list)
+    unverified: List[Dict[str, Any]] = field(default_factory=list)
+    manual_review_no_longer_applicable: List[Dict[str, Any]] = field(default_factory=list)
+    manual_review_unverified: List[Dict[str, Any]] = field(default_factory=list)
 
     @property
     def summary(self) -> str:
@@ -39,6 +43,8 @@ class DiffResult:
             f"  Resolved: {len(self.resolved)}",
             f"  New:      {len(self.new)}",
             f"  Persistent: {len(self.persistent)}",
+            f"  No longer applicable: {len(self.no_longer_applicable)}",
+            f"  Unverified: {len(self.unverified)}",
             (
                 f"Manual-review candidates: {self.baseline_manual_review_total} baseline | "
                 f"{self.current_manual_review_total} current"
@@ -46,6 +52,8 @@ class DiffResult:
             f"  Review resolved: {len(self.manual_review_resolved)}",
             f"  Review new:      {len(self.manual_review_new)}",
             f"  Review persistent: {len(self.manual_review_persistent)}",
+            f"  Review no longer applicable: {len(self.manual_review_no_longer_applicable)}",
+            f"  Review unverified: {len(self.manual_review_unverified)}",
         ]
         return "\n".join(lines)
 
@@ -73,24 +81,24 @@ def _canonical_check_id(check_id: Any) -> str:
         return normalized
 
 
-def _legacy_key(finding: Dict[str, Any]) -> str:
-    return f"{_canonical_check_id(finding.get('check_id'))}::{finding.get('resource_id', '')}"
+def _disposition(finding: Dict[str, Any]) -> str:
+    return str(finding.get("disposition") or "control").lower()
 
 
-def _finding_key(finding: Dict[str, Any]) -> str:
-    """Match canonical controls by instance, falling back to legacy resource identity."""
-    identity = finding.get("instance_id") or finding.get("resource_id", "")
-    return f"{_canonical_check_id(finding.get('check_id'))}::{identity}"
-
-
-def _legacy_identity_keys(*finding_lists: List[Dict[str, Any]]) -> set[str]:
-    """Resource-identity keys of records that carry no instance_id (older reports)."""
-    return {
-        _legacy_key(f)
-        for findings in finding_lists
-        for f in findings
-        if isinstance(f, dict) and not f.get("instance_id")
-    }
+def _instances_by_resource(
+    *finding_lists: List[Dict[str, Any]],
+) -> Dict[tuple[str, str, str], set[str]]:
+    instances: Dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    for findings in finding_lists:
+        for finding in findings:
+            if isinstance(finding, dict) and finding.get("instance_id"):
+                key = (
+                    _disposition(finding),
+                    _canonical_check_id(finding.get("check_id")),
+                    str(finding.get("resource_id", "")),
+                )
+                instances[key].add(str(finding["instance_id"]))
+    return instances
 
 
 def load_findings_from_json(filepath: str) -> List[Dict[str, Any]]:
@@ -107,7 +115,7 @@ def load_findings_from_json(filepath: str) -> List[Dict[str, Any]]:
     elif isinstance(data, list):
         findings = data
     else:
-        return []
+        raise ValueError(f"{filepath}: expected an assessment JSON report with a 'findings' list")
     if not isinstance(findings, list):
         raise ValueError(f"{filepath}: 'findings' must be a list, got {type(findings).__name__}")
     valid = [item for item in findings if isinstance(item, dict)]
@@ -117,43 +125,71 @@ def load_findings_from_json(filepath: str) -> List[Dict[str, Any]]:
     return valid
 
 
-def _actionable_groups(
+_FindingGroups = Dict[tuple[str, str, str], Dict[str, List[Dict[str, Any]]]]
+
+
+def _group_by_identity_and_status(
     findings: List[Dict[str, Any]],
     disposition: str,
-    legacy_keys: set[str] | None = None,
-) -> Dict[str, List[Dict[str, Any]]]:
-    groups: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    resource_instances: Dict[tuple[str, str, str], set[str]],
+    report: str,
+) -> _FindingGroups:
+    groups: _FindingGroups = defaultdict(lambda: defaultdict(list))
     for finding in findings:
-        if not isinstance(finding, dict):
+        if not isinstance(finding, dict) or _disposition(finding) != disposition:
             continue
         status = str(finding.get("status") or "").lower()
-        finding_disposition = str(finding.get("disposition") or "control").lower()
-        if status == "fail" and finding_disposition == disposition:
-            # If either report lacks instance_id for this resource, match on
-            # resource identity so old baselines don't yield resolved+new pairs.
-            if legacy_keys and _legacy_key(finding) in legacy_keys:
-                key = _legacy_key(finding)
+        check_id = _canonical_check_id(finding.get("check_id"))
+        instance_id = finding.get("instance_id")
+        if instance_id:
+            key = (check_id, "instance", str(instance_id))
+        else:
+            resource_id = str(finding.get("resource_id", ""))
+            candidates = resource_instances.get((disposition, check_id, resource_id), set())
+            if len(candidates) == 1:
+                key = (check_id, "instance", next(iter(candidates)))
             else:
-                key = _finding_key(finding)
-            groups[key].append(finding)
+                # An ambiguous record cannot verify an outcome in the other report.
+                key = (check_id, report if candidates else "resource", resource_id)
+        groups[key][status].append(finding)
     return groups
 
 
+@dataclass
+class _FindingChanges:
+    resolved: List[Dict[str, Any]] = field(default_factory=list)
+    new: List[Dict[str, Any]] = field(default_factory=list)
+    persistent: List[Dict[str, Any]] = field(default_factory=list)
+    no_longer_applicable: List[Dict[str, Any]] = field(default_factory=list)
+    unverified: List[Dict[str, Any]] = field(default_factory=list)
+    baseline_total: int = 0
+    current_total: int = 0
+
+
 def _compare_groups(
-    baseline_groups: Dict[str, List[Dict[str, Any]]],
-    current_groups: Dict[str, List[Dict[str, Any]]],
-) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
-    resolved: List[Dict[str, Any]] = []
-    new: List[Dict[str, Any]] = []
-    persistent: List[Dict[str, Any]] = []
+    baseline_groups: _FindingGroups,
+    current_groups: _FindingGroups,
+) -> _FindingChanges:
+    changes = _FindingChanges()
     for key in sorted(set(baseline_groups) | set(current_groups)):
-        baseline_records = baseline_groups.get(key, [])
-        current_records = current_groups.get(key, [])
-        shared_count = min(len(baseline_records), len(current_records))
-        persistent.extend(current_records[:shared_count])
-        resolved.extend(baseline_records[shared_count:])
-        new.extend(current_records[shared_count:])
-    return resolved, new, persistent
+        baseline_failures = baseline_groups.get(key, {}).get("fail", [])
+        current_outcomes = current_groups.get(key, {})
+        current_failures = current_outcomes.get("fail", [])
+        changes.baseline_total += len(baseline_failures)
+        changes.current_total += len(current_failures)
+
+        shared_count = min(len(baseline_failures), len(current_failures))
+        changes.persistent.extend(current_failures[:shared_count])
+        changes.new.extend(current_failures[shared_count:])
+
+        remaining = baseline_failures[shared_count:]
+        pass_count = min(len(remaining), len(current_outcomes.get("pass", [])))
+        changes.resolved.extend(remaining[:pass_count])
+        not_applicable = current_outcomes.get("not_applicable", [])
+        not_applicable_count = min(len(remaining) - pass_count, len(not_applicable))
+        changes.no_longer_applicable.extend(not_applicable[:not_applicable_count])
+        changes.unverified.extend(remaining[pass_count + not_applicable_count :])
+    return changes
 
 
 def compute_diff(
@@ -161,28 +197,35 @@ def compute_diff(
     current_findings: List[Dict[str, Any]],
 ) -> DiffResult:
     """Compare confirmed failed controls and review candidates independently."""
-    legacy = _legacy_identity_keys(baseline_findings, current_findings)
-    baseline_controls = _actionable_groups(baseline_findings, "control", legacy)
-    current_controls = _actionable_groups(current_findings, "control", legacy)
-    resolved, new, persistent = _compare_groups(baseline_controls, current_controls)
-
-    baseline_reviews = _actionable_groups(baseline_findings, "manual_review", legacy)
-    current_reviews = _actionable_groups(current_findings, "manual_review", legacy)
-    review_resolved, review_new, review_persistent = _compare_groups(
-        baseline_reviews, current_reviews
+    resource_instances = _instances_by_resource(baseline_findings, current_findings)
+    controls = _compare_groups(
+        _group_by_identity_and_status(baseline_findings, "control", resource_instances, "baseline"),
+        _group_by_identity_and_status(current_findings, "control", resource_instances, "current"),
+    )
+    reviews = _compare_groups(
+        _group_by_identity_and_status(
+            baseline_findings, "manual_review", resource_instances, "baseline"
+        ),
+        _group_by_identity_and_status(
+            current_findings, "manual_review", resource_instances, "current"
+        ),
     )
 
     return DiffResult(
-        resolved=resolved,
-        new=new,
-        persistent=persistent,
-        baseline_total=sum(len(records) for records in baseline_controls.values()),
-        current_total=sum(len(records) for records in current_controls.values()),
-        manual_review_resolved=review_resolved,
-        manual_review_new=review_new,
-        manual_review_persistent=review_persistent,
-        baseline_manual_review_total=sum(len(records) for records in baseline_reviews.values()),
-        current_manual_review_total=sum(len(records) for records in current_reviews.values()),
+        resolved=controls.resolved,
+        new=controls.new,
+        persistent=controls.persistent,
+        baseline_total=controls.baseline_total,
+        current_total=controls.current_total,
+        manual_review_resolved=reviews.resolved,
+        manual_review_new=reviews.new,
+        manual_review_persistent=reviews.persistent,
+        baseline_manual_review_total=reviews.baseline_total,
+        current_manual_review_total=reviews.current_total,
+        no_longer_applicable=controls.no_longer_applicable,
+        unverified=controls.unverified,
+        manual_review_no_longer_applicable=reviews.no_longer_applicable,
+        manual_review_unverified=reviews.unverified,
     )
 
 
@@ -223,10 +266,33 @@ def print_diff(diff: DiffResult) -> None:
     print(diff.summary)
     _print_section("Resolved failed controls", "RESOLVED", diff.resolved)
     _print_section("New failed controls", "NEW", diff.new)
+    _print_section("Controls no longer applicable", "NOT APPLICABLE", diff.no_longer_applicable)
+    _print_section("Unverified baseline failures", "UNVERIFIED", diff.unverified)
     _print_section(
         "Resolved manual-review candidates", "REVIEW RESOLVED", diff.manual_review_resolved
     )
     _print_section("New manual-review candidates", "REVIEW NEW", diff.manual_review_new)
+    _print_section(
+        "Manual-review candidates no longer applicable",
+        "REVIEW NOT APPLICABLE",
+        diff.manual_review_no_longer_applicable,
+    )
+    _print_section(
+        "Unverified baseline manual-review candidates",
+        "REVIEW UNVERIFIED",
+        diff.manual_review_unverified,
+    )
 
-    if not any((diff.resolved, diff.new, diff.manual_review_resolved, diff.manual_review_new)):
+    if not any(
+        (
+            diff.resolved,
+            diff.new,
+            diff.no_longer_applicable,
+            diff.unverified,
+            diff.manual_review_resolved,
+            diff.manual_review_new,
+            diff.manual_review_no_longer_applicable,
+            diff.manual_review_unverified,
+        )
+    ):
         print("\n  No changes between runs.")

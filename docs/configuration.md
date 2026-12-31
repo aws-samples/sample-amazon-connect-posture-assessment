@@ -65,6 +65,10 @@ global_settings:
 
 ### AWS Configuration
 
+Choose a Region in the commercial AWS partition (`aws`) where Amazon Connect
+Customer is available. AWS GovCloud (US) (`aws-us-gov`) and AWS China (`aws-cn`)
+are outside the supported release scope. See [AWS partition support](user-guide.md#aws-partition-support).
+
 Configure AWS credentials and region settings:
 
 ```yaml
@@ -235,8 +239,9 @@ export AWS_PROFILE=my-profile
 ### Other top-level keys
 
 - `skip_flow_analysis: true` has the same effect as `--skip-flow-analysis`.
-- Checkpoints are written to `~/.amazon-connect-assessment/checkpoints`
-  (created `0700`) unless `--checkpoint-dir` names another directory.
+- Both execution modes write a checkpoint to `~/.amazon-connect-assessment/checkpoints`
+  (created `0700`) unless `--checkpoint-dir` names another directory or
+  `--no-checkpoints` disables it. A successful run removes its checkpoint.
 
 ## Configuration Examples
 
@@ -351,10 +356,11 @@ says its dormant labels are reachability-only.
 
 The HTML Customer Journey Map renders every discovered entry point — phone,
 SMS, and WhatsApp numbers, email addresses, and observed entry flows — that
-reaches an available contact flow. An instance contributes entries only when it
-has at least one claimed phone number and its `ListPhoneNumbersV2` and voice
-`ListFlowAssociations` lookups succeed; an email-only or chat-only instance has
-no map entries. The map has no `top_n` setting. `max_paths_per_did` and
+reaches an available contact flow. Phone-number coverage is not a precondition:
+an email-only or chat-only instance still contributes its entries, and when
+`ListPhoneNumbersV2` or voice `ListFlowAssociations` fails or is denied, the
+map displays available entries with a coverage notice. The map has no
+`top_n` setting. `max_paths_per_did` and
 `max_depth` control only the separate journey-scoring pipeline and its findings.
 `traffic_lookback_days` also changes the map, because it decides which observed
 entry flows are discovered. That pipeline performs bounded static enumeration, not exhaustive
@@ -418,9 +424,10 @@ Local validation covers:
 - `--instance-id` must have the syntax of an instance ID (UUID). An assessment
   run checks whether it exists in the target region after contacting AWS.
 
-An assessment run using `--resume-assessment` also requires an existing
-checkpoint and cannot combine it with `--no-checkpoints`. `--validate-config`
-does not check checkpoint availability.
+An assessment run using `--resume-assessment` requires an existing checkpoint
+and reruns the full assessment with the same ID. Use the same target and options
+as the interrupted run. `--resume-assessment` cannot be combined with
+`--no-checkpoints`. `--validate-config` does not check checkpoint availability.
 
 `--parallel`/`--sequential` and `--verbose`/`--quiet` are mutually exclusive.
 

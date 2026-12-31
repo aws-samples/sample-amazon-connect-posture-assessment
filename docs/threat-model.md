@@ -90,10 +90,15 @@ resolved, the default name falls back to
 | Threat | Category | Risk | Mitigation |
 |---|---|---|---|
 | XSS in HTML report via injected flow names or parameters | Elevation of Privilege | Medium | Shell placeholder escaping and CSP script hash, script-safe JSON encoding, React text rendering, and raw-HTML-disabled markdown protect all assessment values. |
-| Local report file accessible to unauthorized users | Information Disclosure | Medium | HTML, JSON, and CSV reports are created owner-only (`0o600`). ASFF output and the output directory are created with the process umask (commonly world-readable). Restrict the output directory or umask on shared hosts. |
+| Local report file accessible to unauthorized users | Information Disclosure | Medium | HTML, JSON, CSV, and ASFF files are created with owner-only permissions (`0o600` before umask). Existing files keep their permissions, and the output directory follows the process umask. Restrict the output directory or umask on shared hosts. |
 | Report tampering after generation | Tampering | Low | Reports are static, point-in-time snapshots with no integrity protection (see [Recommendations](#recommendations-for-future-hardening)). Security Hub CSPM import validates only the ASFF schema; it cannot detect a modified report. |
 | Phone numbers and email addresses disclosed through shared reports | Information Disclosure | Medium | Customer Journey Map entries carry claimed phone, SMS, and WhatsApp numbers and inbound email addresses unmasked in the HTML and JSON reports; only some finding text masks them. Treat reports as sensitive and share them only with people entitled to that configuration. |
 | Connect user identifiers disclosed through shared reports | Information Disclosure | Medium | The assignment check can include up to 10 Connect user IDs per instance for users without a security profile. Share reports only with people entitled to that configuration. |
+
+The standalone report embeds data for the whole assessment. Selecting one
+instance scopes the browser's CSV and JSON downloads. The full-download scope
+includes assessment-wide raw data, execution errors, and the posture roadmap
+when available.
 
 ### AS-4: S3 report publishing (`--s3-output`)
 
@@ -113,7 +118,7 @@ resolved, the default name falls back to
 | **Spoofing** | Credential misuse; bucket-name takeover | Same-account read-only customer-managed policy; `head_bucket` reachability check before upload (owner not verified) |
 | **Tampering** | Adversarial flow content | Iterative bounded parsing; Script-safe JSON and React text rendering |
 | **Repudiation** | Assessment actions not auditable | Verify CloudTrail coverage for the relevant API events and account; event recording depends on event type and trail configuration |
-| **Information Disclosure** | Credential leakage; public report bucket; phone numbers and email addresses in reports | No credentials in logs/reports; Block Public Access + SSE on report bucket; owner-only HTML/JSON/CSV files (ASFF uses the umask) |
+| **Information Disclosure** | Credential leakage; public report bucket; phone numbers and email addresses in reports | No credentials in logs/reports; Block Public Access + SSE on report bucket; owner-only permissions on newly created report files |
 | **Denial of Service** | Graph explosion | Bounded path enumeration (default depth 50 and 200 paths per entry point; fixed 5,000 paths per instance) |
 | **Elevation of Privilege** | XSS in reports; over-broad IAM | Script-safe JSON and React text rendering; customer-managed read-only policy, with optional S3 writes granted separately for the report bucket |
 
@@ -184,7 +189,7 @@ assume every assessment API call appears in the configured trail.
 
 | Risk | Likelihood | Impact | Acceptance rationale |
 |---|---|---|---|
-| Local attacker on same host accesses reports | Low | Medium | HTML/JSON/CSV are owner-only; ASFF output follows the umask. Mitigate with OS-level access controls on the output directory |
+| Local attacker on same host accesses reports | Low | Medium | Newly created report files are owner-only. Apply OS-level access controls to the output directory and existing files. |
 | Malicious flow content reaches a future frontend change that introduces an unsafe HTML sink | Low | Medium | Covered by script-safe JSON, React text rendering, raw-HTML-disabled markdown, report-contract tests, and code review |
 | boto3 dependency has a vulnerability | Low | High | Mitigated by dependency scanning in CI and regular updates |
 | Large account with 1000+ flows causes high memory during graph construction | Medium | Low | `MAX_TOTAL_PATHS` bounds enumerated paths per instance, not super-graph construction or total memory across instances. Large accounts still require monitoring and output-size limits. |
@@ -201,5 +206,4 @@ assume every assessment API call appears in the configured trail.
 5. **Offer a bucket lifecycle policy / KMS (SSE-KMS) option** for the report bucket in regulated environments
 6. **Implement output size limits on report generation** — guard against reports exceeding reasonable sizes from extremely large accounts
 7. **Pass `ExpectedBucketOwner` on S3 publishing calls** — so `--s3-output` refuses a bucket owned by another account
-8. **Create ASFF output owner-only (`0o600`)** — match the HTML, JSON, and CSV writers
-9. **Optionally mask phone numbers and email addresses in Customer Journey Map data** — for reports shared outside the operating team
+8. **Optionally mask phone numbers and email addresses in Customer Journey Map data** — for reports shared outside the operating team

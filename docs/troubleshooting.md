@@ -122,6 +122,78 @@ aws sso login --profile my-sso-profile
 
 ## Assessment issues
 
+### Contact flow discovery did not return a complete inventory
+
+The message `Skipped: contact flow discovery did not return a complete inventory.`
+means the instance's flow inventory could not be collected. Review the
+`ContactFlowAnalyzer failed for` execution error for the underlying API failure,
+restore the required access or retry after a transient failure, then rerun.
+
+The message `Skipped: contact flow content could not be parsed for N of M
+discovered flow(s).` means that discovery completed, but one or more flow
+documents were unavailable or unusable. Check `unanalyzed_flows` in the
+finding's JSON evidence for the affected flow IDs. The analyzer can log
+`Contact flow content is missing or empty for`,
+`Failed to parse contact flow content for`, or
+`Contact flow content is not a JSON object for` with the flow ID. Verify the
+affected flow content and rerun the assessment.
+
+`Skipped: contact flow content could not be parsed for callback review.` means
+the Queue Callback Availability Review encountered unreadable flow content or
+could not identify a valid start action. Review the `flows_unanalyzed` count
+and verify the content and `StartAction` returned by `DescribeContactFlow`
+before rerunning.
+
+### Configuration counts could not be verified
+
+`Skipped: measured configuration quotas have headroom, but some configuration
+counts could not be verified.` means the assessment could compare some
+counts against their quota, but at least one inventory or count was incomplete.
+Check `unmeasured_reasons` in the finding evidence for the affected resource
+and the collection gap.
+
+### Lambda function targets could not be resolved
+
+`Skipped: Lambda function targets could not be resolved for N call site(s).`
+means Excessive Agency found Lambda actions whose targets could not be
+determined from the exported flow. Use `unresolved_call_sites` in the finding's
+JSON evidence to locate the actions and identify the execution roles for any
+runtime-selected Lambda functions.
+
+### Phone destinations could not be read
+
+`Skipped: Phone destinations could not be read for N external transfer(s).`
+means the external transfer review encountered missing or unreadable phone
+destinations. Find the affected actions under `unresolved_transfers` in the
+finding's JSON evidence and inspect their destination configuration.
+
+### Callback creation has no readable continuation
+
+The journey coverage limitation `callback creation has no readable continuation`
+means `CreateCallbackContact` specifies a `NextAction` that the assessment
+could not find in the flow graph. Check the callback block's success target.
+The assessment still follows any readable error branches.
+
+### `connect:ListBots returned Lex V2 records without AliasArn.`
+
+The analyzer skips those records and keeps the integrations it can identify,
+including valid Lex aliases from later pages and S3 storage configurations.
+The integration inventory is marked incomplete, so checks that require a
+complete inventory report `SKIPPED`.
+
+### Service Quotas access is denied
+
+Capacity checks need `servicequotas:ListAWSDefaultServiceQuotas` and
+`servicequotas:ListServiceQuotas` to determine the limits in force. The
+skipped finding names the denied action. Restore that access and rerun the
+assessment.
+
+### `connect:ListInstances returned a repeated pagination token.`
+
+Instance discovery stopped because Connect returned a token already used in the
+same listing. Rerun the assessment. If it recurs, check the regional Connect
+endpoint and the service response before relying on instance coverage.
+
 ### `Skipped: connect:SearchUsers did not return a complete user inventory.`
 
 The user security profile and cost configuration checks need every page of
@@ -245,6 +317,13 @@ python -m amazon_connect_assessment.cli \
 
 ## Report issues
 
+### `ASFF export requires a valid AWS Region. Set --region and rerun.`
+
+ASFF needs the assessed Region to construct the Security Hub CSPM product ARN
+for failed controls. Set `--region` to the Region of the assessed Connect
+instance and rerun. When calling the exporter directly, supply that Region in
+the assessment result.
+
 ### HTML report doesn't open / shows blank
 
 The report is a self-contained HTML file — open it directly in a browser:
@@ -283,6 +362,21 @@ npm run check
 Then return to the repository root and regenerate the HTML report. Also inspect
 the browser console for a visible report-data schema or bundle error.
 
+### Customer Journey Map reports incomplete coverage
+
+The **Incomplete journey map coverage** notice names the affected instance and
+identifies a failed voice lookup, channel discovery gap, incomplete flow
+inventory, or discovered entries the map could not display. The report still
+displays available entries. If access was denied,
+check the named Connect permission on the assessing role and rerun the assessment.
+If the map reports `incomplete_flow_inventory`, inspect the assessment errors
+for the failed inventory request before retrying.
+If the map reports `incomplete_entry_discovery`, review the coverage warning
+for the affected instance and channels. Check the assessment logs for the
+failed lookup before retrying.
+If the map reports `no_renderable_flows`, check that the targeted contact flows
+are readable and that the role is allowed `connect:DescribeContactFlow`.
+
 ### Report scope or drill-down shows unexpected findings
 
 **Report scope** applies to the executive summary, metrics, charts,
@@ -311,6 +405,14 @@ in the current **Report scope**, not only the current property filter, pillar
 tab, sort order, or page. Choose the intended instance before printing. Use the
 table's **Export page (CSV)** action when you need the current filtered page
 instead.
+
+### Generated report would overwrite the --diff baseline
+
+The configured output directory and filename resolve to the baseline file.
+The CLI checks filenames it can resolve from configuration before the assessment.
+Names that depend on the assessment result are checked before reports are written.
+Use a different `--output-dir` or `--output-filename` so the comparison can
+preserve both reports.
 
 ### Custom report template fails before assessment
 

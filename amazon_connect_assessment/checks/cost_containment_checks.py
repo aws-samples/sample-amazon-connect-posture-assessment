@@ -11,13 +11,15 @@ These checks analyze contact flow structure and queue metrics for cost waste:
 - cost-data-continuity-001 : IVR-to-agent data continuity (Req 40)
 """
 
-from typing import Optional
-
-from ..cost.cost_estimator import AGENT_HANDLED_COST_AVG, TELEPHONY_PER_MINUTE
+from ..cost.cost_estimator import (
+    AGENT_HANDLED_COST_AVG,
+    TELEPHONY_PER_MINUTE,
+    US_DID_REFERENCE_RATE_SCOPE,
+)
 from ..models import (
     CheckStatus,
-    ContactFlow,
     ContactFlowGraph,
+    FindingDisposition,
     FlowAction,
     Pillar,
     Remediation,
@@ -25,14 +27,13 @@ from ..models import (
     RemediationStep,
     Severity,
 )
-from ..parsers import ContactFlowParser, is_default_sample_flow
+from ..parsers import is_default_sample_flow, reachable_from_entry
 from ..parsers.flow_patterns import (
     AGENT_ROUTING_ACTION_TYPES,
     SELF_SERVICE_ACTION_TYPES,
 )
 from .base import BaseCheck, CheckContext
-
-_PARSER = ContactFlowParser()
+from .flow_content import FlowParseCoverage, parse_flow
 
 _INPUT_COLLECTION_ACTIONS = {
     "GetParticipantInput",
@@ -43,8 +44,12 @@ _INPUT_COLLECTION_ACTIONS = {
     "ConnectParticipantWithLexBot",
 }
 _ATTRIBUTE_SET_ACTIONS = {"UpdateContactAttributes", "SetContactAttributes"}
-_QUEUE_TRANSFER_ACTIONS = {"TransferToQueue", "TransferContactToQueue"}
-_CALLBACK_ACTIONS = {"CreateCallback", "SetCallbackNumber"}
+_QUEUE_TRANSFER_ACTIONS = {
+    "TransferToQueue",
+    "TransferContactToQueue",
+    "DequeueContactAndTransferToQueue",
+}
+_CALLBACK_ACTIONS = {"CreateCallbackContact", "CreateCallback"}
 _RETURNING_CALLER_HINTS = (
     "previous",
     "returning",
@@ -56,17 +61,8 @@ _RETURNING_CALLER_HINTS = (
 )
 
 
-def _parse_flow(flow: ContactFlow) -> Optional[ContactFlowGraph]:
-    if not flow.content or not isinstance(flow.content, dict):
-        return None
-    try:
-        return _PARSER.parse(flow.content)
-    except Exception:
-        return None
-
-
 class SelfServiceContainmentCheck(BaseCheck):
-    """Analyze self-service vs. agent-routed paths in flows (Req 28)."""
+    """Legacy per-flow analysis of self-service and agent routing for direct callers."""
 
     def __init__(self):
         super().__init__(
@@ -84,9 +80,10 @@ class SelfServiceContainmentCheck(BaseCheck):
     def execute(self, context: CheckContext):
         instance = context.instance
         zero_containment_flows = []
+        coverage = FlowParseCoverage()
 
         for flow in instance.contact_flows:
-            graph = _parse_flow(flow)
+            graph = coverage.parse(flow, require_entry=True)
             if not graph:
                 continue
             has_self_service = any(
@@ -104,7 +101,7 @@ class SelfServiceContainmentCheck(BaseCheck):
                 )
 
         evidence = {
-            "flows_analyzed": len(instance.contact_flows),
+            **coverage.evidence(),
             "zero_containment_count": len(zero_containment_flows),
         }
 
@@ -124,7 +121,7 @@ class SelfServiceContainmentCheck(BaseCheck):
                 description=(
                     f"**{len(zero_containment_flows)} flow(s) route directly "
                     "to agents without a detected self-service step:** "
-                    f"{flow_names}{more_note}.\n\n"
+                    f"{flow_names}{more_note}.{coverage.note()}\n\n"
                     "The evidence records an industry-average agent-handled "
                     f"cost of ${AGENT_HANDLED_COST_AVG:.2f} per contact as a "
                     "prioritization reference, not a measured saving. Connect "
@@ -156,6 +153,9 @@ class SelfServiceContainmentCheck(BaseCheck):
                 ),
             )
 
+        if coverage.unanalyzed_flows:
+            return coverage.skipped_finding(self, context, evidence)
+
         return self.create_finding(
             status=CheckStatus.PASS,
             resource_id=instance.instance_id,
@@ -183,16 +183,21 @@ class QueueWaitTimeCheck(BaseCheck):
     def execute(self, context: CheckContext):
         instance = context.instance
         queues_without_callback = []
+        flows_analyzed = 0
+        queue_routing_flows = 0
 
         for flow in instance.contact_flows:
-            graph = _parse_flow(flow)
+            graph = parse_flow(flow, require_entry=True)
             if not graph:
                 continue
-            has_queue = any(
-                a.action_type in _QUEUE_TRANSFER_ACTIONS for a in graph.actions.values()
-            )
-            has_callback = any(a.action_type in _CALLBACK_ACTIONS for a in graph.actions.values())
-            if has_queue and not has_callback:
+            flows_analyzed += 1
+            action_types = {
+                graph.actions[action_id].action_type for action_id in reachable_from_entry(graph)
+            }
+            if not action_types & _QUEUE_TRANSFER_ACTIONS:
+                continue
+            queue_routing_flows += 1
+            if not action_types & _CALLBACK_ACTIONS:
                 queues_without_callback.append(
                     {
                         "flow": flow.name,
@@ -200,14 +205,18 @@ class QueueWaitTimeCheck(BaseCheck):
                     }
                 )
 
+        flows_unanalyzed = len(instance.contact_flows) - flows_analyzed
         evidence = {
-            "flows_analyzed": len(instance.contact_flows),
+            "flows_analyzed": flows_analyzed,
+            "flows_unanalyzed": flows_unanalyzed,
+            "queue_routing_flows": queue_routing_flows,
             "flows_missing_callback": len(queues_without_callback),
         }
 
         if queues_without_callback:
             evidence["details"] = queues_without_callback[:10]
             evidence["telephony_cost_per_hold_minute_usd"] = TELEPHONY_PER_MINUTE
+            evidence["telephony_rate_scope"] = f"U.S. DID ({US_DID_REFERENCE_RATE_SCOPE})"
             flow_names = ", ".join(f"`{f['flow']}`" for f in queues_without_callback[:5])
             more_note = (
                 f" (+{len(queues_without_callback) - 5} more)"
@@ -220,14 +229,13 @@ class QueueWaitTimeCheck(BaseCheck):
                 resource_type="ContactFlow",
                 description=(
                     f"**{len(queues_without_callback)} flow(s) transfer callers "
-                    "to a queue without a detected callback option:** "
+                    "to a queue without a reachable callback creation action in the same flow:** "
                     f"{flow_names}{more_note}.\n\n"
-                    "An inbound caller on hold remains a billed telephony "
-                    f"minute (approximately ${TELEPHONY_PER_MINUTE}/minute "
-                    "for the documented US reference rate). The avoidable "
-                    "amount depends on actual queue wait time, region, number "
-                    "type, and callback behavior; validate those metrics before "
-                    "claiming savings."
+                    "Inbound callers on hold still accrue telephony charges. The published "
+                    f"U.S. DID telephony reference is ${TELEPHONY_PER_MINUTE} per minute "
+                    f"({US_DID_REFERENCE_RATE_SCOPE}), with separate voice service charges. "
+                    "Estimate savings using actual waits, number types, prices, and callback "
+                    "behavior."
                 ),
                 evidence=evidence,
                 structured_remediation=Remediation(
@@ -237,10 +245,10 @@ class QueueWaitTimeCheck(BaseCheck):
                         RemediationStep(
                             order=1,
                             instruction=(
-                                "Before each TransferToQueue, add a "
-                                "GetParticipantInput that offers 'Press 1 for "
-                                "a callback' and wire it to a CreateCallback "
-                                "action. This eliminates hold-time charges."
+                                "Offer a callback on applicable queue routes and connect the "
+                                "caller selection to the Transfer to queue block configured "
+                                "for Transfer to Callback. Measure inbound hold time and "
+                                "outbound callback usage to verify the cost effect."
                             ),
                         ),
                     ],
@@ -253,11 +261,29 @@ class QueueWaitTimeCheck(BaseCheck):
                 ),
             )
 
+        if flows_unanalyzed:
+            return self.create_finding(
+                status=CheckStatus.SKIPPED,
+                resource_id=instance.instance_id,
+                resource_type="ContactFlow",
+                description="Skipped: contact flow content could not be parsed for callback review.",
+                remediation="Provide readable content for the unparsed flows and rerun the assessment.",
+                evidence=evidence,
+                context=context,
+            )
+
+        if not queue_routing_flows:
+            return self.not_applicable(
+                context,
+                reason="No reachable queue transfer actions were detected in the parsed flows.",
+                evidence=evidence,
+            )
+
         return self.create_finding(
             status=CheckStatus.PASS,
             resource_id=instance.instance_id,
             resource_type="ContactFlow",
-            description="All queue-routing flows include a callback offering.",
+            description="Every detected queue-routing flow contains a reachable callback creation action.",
             evidence=evidence,
         )
 
@@ -271,29 +297,25 @@ class AgentOccupancyCheck(BaseCheck):
             name="Agent Occupancy Monitoring Guidance",
             pillar=Pillar.COST_OPTIMIZATION,
             severity=Severity.MEDIUM,
-            description=(
-                "Provides guidance for reviewing agent occupancy with authoritative "
-                "historical metrics; this check does not measure occupancy."
-            ),
+            disposition=FindingDisposition.INFORMATIONAL,
+            description=("Provides guidance for a separate review of historical agent occupancy."),
         )
 
     def execute(self, context: CheckContext):
-        # Occupancy requires historical real-time metrics (GetCurrentMetricData)
-        # which need specific queue/routing-profile IDs. For MVP, surface as
-        # a PASS with guidance to monitor.
         return self.create_finding(
-            status=CheckStatus.PASS,
+            status=CheckStatus.SKIPPED,
             resource_id=context.instance.instance_id,
             resource_type="ConnectInstance",
             description=(
-                "Agent occupancy analysis requires historical real-time metrics; "
-                "monitor via Connect dashboards and CloudWatch."
+                "Guidance only. Review the Occupancy metric in Amazon Connect "
+                "historical metrics reports."
             ),
             evidence={
+                "metric": "AGENT_OCCUPANCY",
                 "recommendation": (
-                    "Set up CloudWatch alarms for agent idle time and "
-                    "occupancy thresholds (< 40% = overstaffed, > 85% = understaffed)."
-                )
+                    "Compare representative intervals by queue or routing profile with staffing "
+                    "levels and service-level targets."
+                ),
             },
         )
 
@@ -316,9 +338,10 @@ class RepeatContactFCRCheck(BaseCheck):
     def execute(self, context: CheckContext):
         instance = context.instance
         flows_with_detection = []
+        coverage = FlowParseCoverage()
 
         for flow in instance.contact_flows:
-            graph = _parse_flow(flow)
+            graph = coverage.parse(flow)
             if not graph:
                 continue
             for action in graph.actions.values():
@@ -328,11 +351,14 @@ class RepeatContactFCRCheck(BaseCheck):
                     break
 
         evidence = {
-            "flows_analyzed": len(instance.contact_flows),
+            **coverage.evidence(),
             "flows_with_returning_caller_detection": len(flows_with_detection),
         }
 
-        if not flows_with_detection and len(instance.contact_flows) > 0:
+        if coverage.unanalyzed_flows:
+            return coverage.skipped_finding(self, context, evidence)
+
+        if not flows_with_detection and coverage.flows_analyzed:
             return self.create_finding(
                 status=CheckStatus.FAIL,
                 resource_id=instance.instance_id,
@@ -380,26 +406,27 @@ class AfterContactWorkCheck(BaseCheck):
             name="After-Contact-Work Monitoring Guidance",
             pillar=Pillar.COST_OPTIMIZATION,
             severity=Severity.LOW,
+            disposition=FindingDisposition.INFORMATIONAL,
             description=(
-                "Provides guidance for reviewing after-contact-work duration with "
-                "authoritative historical metrics; this check does not measure ACW."
+                "Provides guidance for a separate review of historical after-contact-work time."
             ),
         )
 
     def execute(self, context: CheckContext):
         return self.create_finding(
-            status=CheckStatus.PASS,
+            status=CheckStatus.SKIPPED,
             resource_id=context.instance.instance_id,
             resource_type="ConnectInstance",
             description=(
-                "ACW duration analysis requires per-queue historical metrics; "
-                "monitor via Connect dashboards."
+                "Guidance only. Review Average after contact work time in Amazon "
+                "Connect historical metrics reports."
             ),
             evidence={
+                "metric": "AVG_AFTER_CONTACT_WORK_TIME",
                 "recommendation": (
-                    "Track AfterContactWorkTime per queue. If average > 120s, "
-                    "review agent disposition workflows."
-                )
+                    "Compare queues over representative periods and review outliers against "
+                    "documentation requirements and agent workflows."
+                ),
             },
         )
 
@@ -427,9 +454,10 @@ class IVRToAgentDataContinuityCheck(BaseCheck):
     def execute(self, context: CheckContext):
         instance = context.instance
         flagged_flows = []
+        coverage = FlowParseCoverage()
 
         for flow in instance.contact_flows:
-            graph = _parse_flow(flow)
+            graph = coverage.parse(flow, require_entry=True)
             if not graph:
                 continue
 
@@ -459,7 +487,7 @@ class IVRToAgentDataContinuityCheck(BaseCheck):
                 )
 
         evidence = {
-            "flows_analyzed": len(instance.contact_flows),
+            **coverage.evidence(),
             "flagged_count": len(flagged_flows),
         }
 
@@ -499,7 +527,7 @@ class IVRToAgentDataContinuityCheck(BaseCheck):
                     "duration — multiplied across every call that reaches "
                     "an agent through one of these flows, that's a "
                     "recurring, measurable increase in average handle time.\n\n"
-                    f"**Flagged flow(s):**\n\n{chr(10).join(flow_lines)}{more_note}"
+                    f"**Flagged flow(s):**\n\n{chr(10).join(flow_lines)}{more_note}{coverage.note()}"
                 ),
                 evidence=evidence,
                 structured_remediation=Remediation(
@@ -525,11 +553,14 @@ class IVRToAgentDataContinuityCheck(BaseCheck):
                 ),
             )
 
+        if coverage.unanalyzed_flows:
+            return coverage.skipped_finding(self, context, evidence)
+
         return self.create_finding(
             status=CheckStatus.PASS,
             resource_id=instance.instance_id,
             resource_type="ContactFlow",
-            description="IVR-collected data is persisted before agent transfer.",
+            description="No IVR data continuity candidates were found in the parsed flows.",
             evidence=evidence,
         )
 
@@ -684,7 +715,7 @@ class LegacySelfServiceTierCheck(BaseCheck):
                     {"flow": flow.name, "flow_id": flow.id, "reason": "flow content unavailable"}
                 )
                 continue
-            graph = _parse_flow(flow)
+            graph = parse_flow(flow)
             if graph is None:
                 skipped_flows.append(
                     {"flow": flow.name, "flow_id": flow.id, "reason": "flow content parse failed"}

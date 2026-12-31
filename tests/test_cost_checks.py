@@ -20,13 +20,15 @@ from amazon_connect_assessment.checks.cost_intelligence_checks import (
     UsageMetricsCheck,
     register_cost_intelligence_checks,
 )
+from amazon_connect_assessment.checks.registration import register_all_checks
 from amazon_connect_assessment.checks.registry import CheckRegistry
 from amazon_connect_assessment.cost.cost_estimator import (
-    estimate_callback_savings,
     estimate_containment_savings,
+    estimate_inbound_hold_telephony_cost,
     estimate_unused_numbers_cost,
 )
 from amazon_connect_assessment.models import CheckStatus, ContactFlow, FindingDisposition
+from amazon_connect_assessment.score_policy import compute_scored_control_counts
 from tests.conftest import build_action, build_contact_flow
 
 
@@ -71,6 +73,29 @@ def test_usage_metrics_check_uses_manual_review_disposition():
 
 
 @pytest.mark.parametrize(
+    ("check_id", "metric"),
+    [
+        ("cost-occupancy-001", "AGENT_OCCUPANCY"),
+        ("cost-acw-001", "AVG_AFTER_CONTACT_WORK_TIME"),
+    ],
+)
+def test_historical_staffing_guidance_is_skipped_and_non_scoring(
+    make_check_context, check_id, metric
+):
+    registry = CheckRegistry()
+    register_all_checks(registry, check_ids={check_id}, skip_flow_analysis=True)
+    context = make_check_context(aws_client_factory=object())
+
+    finding = registry.get_check(check_id).safe_execute(context)
+
+    assert finding.status is CheckStatus.SKIPPED
+    assert finding.disposition is FindingDisposition.INFORMATIONAL
+    assert compute_scored_control_counts([finding]) == (0, 0)
+    assert finding.evidence["metric"] == metric
+    assert finding.evidence["recommendation"]
+
+
+@pytest.mark.parametrize(
     "check_type, expected_operation",
     [
         (UsageMetricsCheck, "cloudwatch:GetMetricStatistics"),
@@ -98,6 +123,57 @@ def test_cost_inventory_non_access_api_error_returns_skipped(
     assert finding.evidence["error_code"] is None
 
 
+@pytest.mark.parametrize(
+    "check_type, response_key, item, count_key",
+    [
+        (
+            UnusedPhoneNumbersCheck,
+            "ListPhoneNumbersSummaryList",
+            {"PhoneNumberCountryCode": "US", "PhoneNumberType": "DID"},
+            "phone_count",
+        ),
+        (
+            HoursOfOperationMismatchCheck,
+            "HoursOfOperationSummaryList",
+            {"Name": "Weekend"},
+            "hours_of_operation_count",
+        ),
+    ],
+)
+def test_cost_inventory_collects_subsequent_pages(
+    check_type, response_key, item, count_key, make_check_context, mock_aws_client_factory
+):
+    _wire(mock_aws_client_factory)
+    mock_aws_client_factory.call_api_with_resilience.side_effect = [
+        {response_key: [], "NextToken": "next"},
+        {response_key: [item]},
+    ]
+
+    finding = check_type().execute(make_check_context())
+
+    assert finding.status == CheckStatus.PASS
+    assert finding.evidence[count_key] == 1
+    assert mock_aws_client_factory.call_api_with_resilience.call_args.kwargs["NextToken"] == "next"
+
+
+def test_phone_holding_cost_prices_only_us_did(make_check_context, mock_aws_client_factory):
+    _wire(mock_aws_client_factory)
+    mock_aws_client_factory.call_api_with_resilience.return_value = {
+        "ListPhoneNumbersSummaryList": [
+            {"PhoneNumberCountryCode": "US", "PhoneNumberType": "DID"},
+            {"PhoneNumberCountryCode": "US", "PhoneNumberType": "TOLL_FREE"},
+            {"PhoneNumberCountryCode": "GB", "PhoneNumberType": "DID"},
+            {},
+        ]
+    }
+
+    finding = UnusedPhoneNumbersCheck().execute(make_check_context())
+
+    assert finding.evidence["phone_count"] == 4
+    assert finding.evidence["unpriced_number_count"] == 3
+    assert finding.evidence["reference_monthly_holding_cost_usd"] == 0.90
+
+
 class TestUsageMetricsCheck:
     def test_no_datapoints_fails(self, make_check_context, mock_aws_client_factory):
         _wire(mock_aws_client_factory)
@@ -113,6 +189,18 @@ class TestUsageMetricsCheck:
         }
         finding = UsageMetricsCheck().execute(make_check_context())
         assert finding.status == CheckStatus.PASS
+
+    def test_zero_peak_requires_review(self, make_check_context, mock_aws_client_factory):
+        _wire(mock_aws_client_factory)
+        mock_aws_client_factory.call_api_with_resilience.return_value = {
+            "Datapoints": [{"Maximum": 0, "Average": 0}]
+        }
+
+        finding = UsageMetricsCheck().execute(make_check_context())
+
+        assert finding.status == CheckStatus.FAIL
+        assert finding.evidence["peak_concurrent"] == 0
+        assert "zero peak voice concurrency" in finding.description
 
     def test_query_carries_the_metric_group_dimension(
         self, make_check_context, mock_aws_client_factory
@@ -238,6 +326,37 @@ class TestPremiumFeaturesCostCheck:
 
 
 class TestSelfServiceContainmentCheck:
+    @pytest.mark.parametrize(
+        ("actions", "expected_status"),
+        [
+            ([], CheckStatus.SKIPPED),
+            ([build_action("a1", "DisconnectParticipant", {})], CheckStatus.SKIPPED),
+            ([build_action("a1", "TransferToQueue", {"QueueId": "q1"})], CheckStatus.FAIL),
+        ],
+    )
+    def test_unreadable_flow_is_excluded_from_coverage(
+        self, make_check_context, sample_connect_instance, actions, expected_status
+    ):
+        inst = _instance_with_flow(sample_connect_instance, {"Actions": 42})
+        if actions:
+            inst.contact_flows.append(
+                ContactFlow(
+                    id="readable",
+                    arn="arn:...:flow/readable",
+                    name="Readable flow",
+                    type="CONTACT_FLOW",
+                    state="ACTIVE",
+                    content=build_contact_flow(actions),
+                )
+            )
+
+        finding = SelfServiceContainmentCheck().execute(make_check_context(instance=inst))
+
+        assert finding.status is expected_status
+        assert finding.evidence["flows_analyzed"] == int(bool(actions))
+        assert finding.evidence["flows_unanalyzed"] == 1
+        assert finding.evidence["analysis_complete"] is False
+
     def test_direct_queue_no_automation_fails(self, make_check_context, sample_connect_instance):
         flow = build_contact_flow([build_action("a1", "TransferToQueue", {"QueueId": "q1"})])
         inst = _instance_with_flow(sample_connect_instance, flow)
@@ -257,6 +376,38 @@ class TestSelfServiceContainmentCheck:
 
 
 class TestQueueWaitTimeCheck:
+    @pytest.mark.parametrize("has_readable_flow", [False, True])
+    def test_unreadable_flows_make_queue_callback_coverage_incomplete(
+        self, make_check_context, sample_connect_instance, has_readable_flow
+    ):
+        inst = _instance_with_flow(sample_connect_instance, {"Actions": 42})
+        if has_readable_flow:
+            inst.contact_flows.append(
+                ContactFlow(
+                    id="readable",
+                    arn="arn:...:flow/readable",
+                    name="Readable flow",
+                    type="CONTACT_FLOW",
+                    state="ACTIVE",
+                    content=build_contact_flow([build_action("a1", "DisconnectParticipant", {})]),
+                )
+            )
+
+        finding = QueueWaitTimeCheck().execute(make_check_context(instance=inst))
+
+        assert finding.status is CheckStatus.SKIPPED
+        assert finding.evidence["flows_unanalyzed"] == 1
+
+    def test_readable_flow_with_no_queue_transfer_is_not_applicable(
+        self, make_check_context, sample_connect_instance
+    ):
+        flow = build_contact_flow([build_action("a1", "DisconnectParticipant", {})])
+        inst = _instance_with_flow(sample_connect_instance, flow)
+
+        finding = QueueWaitTimeCheck().execute(make_check_context(instance=inst))
+
+        assert finding.status is CheckStatus.NOT_APPLICABLE
+
     def test_queue_without_callback_fails(self, make_check_context, sample_connect_instance):
         flow = build_contact_flow([build_action("a1", "TransferToQueue", {"QueueId": "q1"})])
         inst = _instance_with_flow(sample_connect_instance, flow)
@@ -266,13 +417,47 @@ class TestQueueWaitTimeCheck:
     def test_queue_with_callback_passes(self, make_check_context, sample_connect_instance):
         flow = build_contact_flow(
             [
-                build_action("a1", "CreateCallback", {}, next_action="a2"),
-                build_action("a2", "TransferToQueue", {"QueueId": "q1"}),
+                build_action("a1", "CreateCallbackContact", {}, next_action="a2"),
+                build_action("a2", "TransferContactToQueue", {"QueueId": "q1"}),
             ]
         )
         inst = _instance_with_flow(sample_connect_instance, flow)
         finding = QueueWaitTimeCheck().execute(make_check_context(instance=inst))
         assert finding.status == CheckStatus.PASS
+
+    def test_queue_callback_review_skips_a_flow_with_an_unreadable_entry(
+        self, make_check_context, sample_connect_instance
+    ):
+        flow = build_contact_flow(
+            [
+                build_action("a1", "CreateCallbackContact", {}, next_action="a2"),
+                build_action("a2", "TransferContactToQueue", {"QueueId": "q1"}),
+            ]
+        )
+        flow["StartAction"] = "missing"
+        inst = _instance_with_flow(sample_connect_instance, flow)
+
+        finding = QueueWaitTimeCheck().execute(make_check_context(instance=inst))
+
+        assert finding.status == CheckStatus.SKIPPED
+        assert finding.evidence["flows_unanalyzed"] == 1
+
+    def test_setting_callback_number_without_creating_callback_requires_review(
+        self, make_check_context, sample_connect_instance
+    ):
+        flow = build_contact_flow(
+            [
+                build_action("a1", "SetCallbackNumber", {}, next_action="a2"),
+                build_action("a2", "DequeueContactAndTransferToQueue", {"QueueId": "q1"}),
+                build_action("unreachable", "CreateCallbackContact", {}),
+            ]
+        )
+        inst = _instance_with_flow(sample_connect_instance, flow)
+
+        finding = QueueWaitTimeCheck().execute(make_check_context(instance=inst))
+
+        assert finding.status == CheckStatus.FAIL
+        assert finding.evidence["flows_missing_callback"] == 1
 
 
 class TestRepeatContactFCRCheck:
@@ -298,6 +483,34 @@ class TestRepeatContactFCRCheck:
 
 
 class TestIVRToAgentDataContinuityCheck:
+    @pytest.mark.parametrize("start_action", [None, "missing"])
+    def test_skips_when_flow_has_no_valid_start_action(
+        self, make_check_context, sample_connect_instance, start_action
+    ):
+        flow = build_contact_flow([build_action("a1", "TransferToQueue", {"QueueId": "q1"})])
+        if start_action is None:
+            del flow["StartAction"]
+        else:
+            flow["StartAction"] = start_action
+        inst = _instance_with_flow(sample_connect_instance, flow)
+
+        finding = IVRToAgentDataContinuityCheck().execute(make_check_context(instance=inst))
+
+        assert finding.status is CheckStatus.SKIPPED
+        assert finding.evidence["flows_analyzed"] == 0
+        assert finding.evidence["flows_unanalyzed"] == 1
+
+    def test_skips_when_flow_contents_are_unavailable(
+        self, make_check_context, sample_connect_instance
+    ):
+        inst = _instance_with_flow(sample_connect_instance, {})
+
+        finding = IVRToAgentDataContinuityCheck().execute(make_check_context(instance=inst))
+
+        assert finding.status == CheckStatus.SKIPPED
+        assert finding.evidence["flows_analyzed"] == 0
+        assert finding.evidence["flows_unanalyzed"] == 1
+
     def test_inputs_not_persisted_fails(self, make_check_context, sample_connect_instance):
         flow = build_contact_flow(
             [
@@ -347,7 +560,7 @@ class TestIVRToAgentDataContinuityCheck:
 class TestCostEstimator:
     def test_unused_numbers_estimate(self):
         est = estimate_unused_numbers_cost(5, "US")
-        assert est.monthly_estimate_usd == 9.0  # 5 * 0.06 * 30
+        assert est.monthly_estimate_usd == 4.50  # 5 * 0.03 * 30
         assert est.confidence == "approximate"
         assert "DID" in est.calculation_basis
 
@@ -361,13 +574,13 @@ class TestCostEstimator:
         assert est.confidence == "unable_to_calculate"
         assert est.monthly_estimate_usd is None
 
-    def test_callback_estimate(self):
-        est = estimate_callback_savings(4.0, 1000)
-        # 1000 * 4 * 0.018 = 72
-        assert est.monthly_estimate_usd == 72.0
+    def test_inbound_hold_telephony_cost(self):
+        est = estimate_inbound_hold_telephony_cost(4.0, 1000)
+        # 1000 * 4 * 0.0022 = 8.80
+        assert est.monthly_estimate_usd == 8.80
 
-    def test_callback_missing_data(self):
-        est = estimate_callback_savings(0, 0)
+    def test_inbound_hold_telephony_cost_missing_data(self):
+        est = estimate_inbound_hold_telephony_cost(0, 0)
         assert est.confidence == "unable_to_calculate"
 
 

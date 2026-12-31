@@ -34,8 +34,7 @@ from typing import Any, Dict, List, Optional
 
 from ..models import (
     CheckStatus,
-    ContactFlow,
-    ContactFlowGraph,
+    Finding,
     FindingDisposition,
     Pillar,
     Remediation,
@@ -43,33 +42,22 @@ from ..models import (
     RemediationStep,
     Severity,
 )
-from ..parsers import ContactFlowParser, is_default_sample_flow, reachable_from_entry
+from ..parsers import is_default_sample_flow, reachable_from_entry
+from ..parsers.flow_patterns import PHONE_TRANSFER_ACTION_TYPES
 from .base import BaseCheck, CheckContext, _error_code
+from .flow_content import parse_flow, static_lambda_reference
 
-_PARSER = ContactFlowParser()
-
-# Bounded page pull, mirroring engine.py's _list_phone_numbers_for_instance:
-# 20 pages * 100 per page = 2000 numbers, comfortably above any single
-# instance's or TDG's real phone number count while still bounding worst
-# case API calls.
+# Bound the number of requests and treat an unfinished listing as incomplete.
 _MAX_PHONE_NUMBER_PAGES = 20
 _PHONE_NUMBER_PAGE_SIZE = 100
 
 
 def _list_all_phone_numbers(factory, target_arn: str) -> List[Dict[str, Any]]:
-    """
-    Paginate ``connect:ListPhoneNumbersV2`` for a single TargetArn (an
-    instance ARN or a traffic distribution group ARN) and return every
-    claimed number.
-
-    A single unpaginated call with ``MaxResults=50`` silently truncates
-    deployments with more than 50 numbers bound to a given target,
-    undercounting (or in the worst case, zeroing out) the "numbers on
-    this TDG" evidence used by ACGRPhoneNumberBindingCheck. Raises on
-    error so callers can distinguish AccessDenied from "no numbers".
-    """
+    """Return the complete phone number listing for one target ARN or raise."""
     all_numbers: List[Dict[str, Any]] = []
     next_token: Optional[str] = None
+    seen_tokens: set[str] = set()
+    client = factory.get_connect_client()
     for _ in range(_MAX_PHONE_NUMBER_PAGES):
         kwargs: Dict[str, Any] = {
             "TargetArn": target_arn,
@@ -78,7 +66,7 @@ def _list_all_phone_numbers(factory, target_arn: str) -> List[Dict[str, Any]]:
         if next_token:
             kwargs["NextToken"] = next_token
         resp = factory.call_api_with_resilience(
-            factory.get_connect_client(),
+            client,
             "list_phone_numbers_v2",
             "connect",
             **kwargs,
@@ -86,8 +74,30 @@ def _list_all_phone_numbers(factory, target_arn: str) -> List[Dict[str, Any]]:
         all_numbers.extend(resp.get("ListPhoneNumbersSummaryList") or [])
         next_token = resp.get("NextToken")
         if not next_token:
-            break
-    return all_numbers
+            return all_numbers
+        if next_token in seen_tokens:
+            raise ValueError("ListPhoneNumbersV2 returned a repeated NextToken")
+        seen_tokens.add(next_token)
+    raise ValueError(f"ListPhoneNumbersV2 exceeded {_MAX_PHONE_NUMBER_PAGES} pages")
+
+
+def _phone_inventory_skipped(check: BaseCheck, context: CheckContext, error: Exception) -> Finding:
+    operation = "connect:ListPhoneNumbersV2"
+    if context.aws_client_factory.is_access_denied(error):
+        return check.skipped_for_access_denied(context, operation)
+    return check.create_finding(
+        status=CheckStatus.SKIPPED,
+        resource_id=context.instance.instance_id,
+        resource_type="ConnectInstance",
+        description="The phone number inventory is incomplete because Connect evidence was unavailable.",
+        evidence={
+            "analysis_complete": False,
+            "operation": operation,
+            "error_type": type(error).__name__,
+            "error_code": _error_code(error),
+        },
+        context=context,
+    )
 
 
 # Required instance-level voice metrics for this alarm-coverage control.
@@ -110,8 +120,7 @@ _MAX_CLOUDTRAIL_EVENT_PAGES = 100
 
 # Transfer action types to check for hardcoded routing.
 _ROUTING_ACTION_TYPES = {
-    "TransferContactToPhoneNumber",
-    "TransferToPhoneNumber",
+    *PHONE_TRANSFER_ACTION_TYPES,
     "TransferToQueue",
     "TransferContactToQueue",
     "TransferToFlow",
@@ -324,15 +333,6 @@ def _tdg_discovery_incomplete(check: BaseCheck, context: CheckContext):
         evidence={"evidence_complete": False, "discovery_error": True},
         context=context,
     )
-
-
-def _parse_flow(flow: ContactFlow) -> Optional[ContactFlowGraph]:
-    if not flow.content or not isinstance(flow.content, dict):
-        return None
-    try:
-        return _PARSER.parse(flow.content)
-    except Exception:
-        return None
 
 
 def _is_dynamic_reference(value) -> bool:
@@ -1252,31 +1252,19 @@ class ACGRPhoneNumberBindingCheck(BaseCheck):
                 evidence={"traffic_distribution_groups": 0},
             )
 
-        # Count numbers claimed against each TDG and against the instance.
+        tdg_number_counts: Dict[str, int] = {}
         try:
             instance_numbers = _list_all_phone_numbers(factory, instance.instance_arn)
-        except Exception as e:
-            if factory.is_access_denied(e):
-                return self.skipped_for_access_denied(context, "connect:ListPhoneNumbersV2")
-            instance_numbers = []
-
-        tdg_number_counts: Dict[str, int] = {}
-        tdgs_denied = False
-        for tdg in acgr.tdgs:
-            tdg_arn = tdg.get("Arn")
-            tdg_name = tdg.get("Name") or tdg.get("Id") or "unnamed"
-            if not tdg_arn:
-                continue
-            try:
+            for tdg in acgr.tdgs:
+                tdg_arn = tdg.get("Arn")
+                if not tdg_arn:
+                    raise ValueError("Traffic distribution group summary omitted Arn")
+                tdg_name = tdg.get("Name") or tdg.get("Id") or tdg_arn
+                if tdg_name in tdg_number_counts:
+                    tdg_name = tdg_arn
                 tdg_number_counts[tdg_name] = len(_list_all_phone_numbers(factory, tdg_arn))
-            except Exception as e:
-                if factory.is_access_denied(e):
-                    tdgs_denied = True
-                    break
-                tdg_number_counts[tdg_name] = 0
-
-        if tdgs_denied and not tdg_number_counts:
-            return self.skipped_for_access_denied(context, "connect:ListPhoneNumbersV2")
+        except Exception as e:
+            return _phone_inventory_skipped(self, context, e)
 
         total_on_tdgs = sum(tdg_number_counts.values())
         instance_direct = len(instance_numbers)
@@ -1394,8 +1382,8 @@ class ACGRPhoneNumberBindingCheck(BaseCheck):
             resource_type="ConnectInstance",
             description=(
                 f"All {total_on_tdgs} inbound phone number(s) are claimed "
-                "against a traffic distribution group and will benefit from "
-                "ACGR failover routing."
+                "against the discovered traffic distribution groups. Test call "
+                "delivery during regional failover to verify routing."
             ),
             evidence=evidence,
         )
@@ -1612,7 +1600,7 @@ class CarrierDiversityCheck(BaseCheck):
     def __init__(self):
         super().__init__(
             check_id="res-carrier-diversity-001",
-            name="Phone Number Carrier Diversity",
+            name="Phone Number Country Inventory",
             pillar=Pillar.RELIABILITY,
             severity=Severity.MEDIUM,
             description=(
@@ -1626,46 +1614,48 @@ class CarrierDiversityCheck(BaseCheck):
         factory = context.aws_client_factory
 
         try:
-            resp = factory.call_api_with_resilience(
-                factory.get_connect_client(),
-                "list_phone_numbers_v2",
-                "connect",
-                TargetArn=instance.instance_arn,
-                MaxResults=50,
-            )
+            numbers = _list_all_phone_numbers(factory, instance.instance_arn)
         except Exception as e:
-            if factory.is_access_denied(e):
-                return self.skipped_for_access_denied(context, "connect:ListPhoneNumbersV2")
-            # Fallback: API may not exist pre-2022; treat as no numbers.
-            resp = {"ListPhoneNumbersSummaryList": []}
+            return _phone_inventory_skipped(self, context, e)
 
-        numbers = resp.get("ListPhoneNumbersSummaryList", []) or []
         if not numbers:
             return self.create_finding(
                 status=CheckStatus.PASS,
                 resource_id=instance.instance_id,
                 resource_type="ConnectInstance",
-                description="No phone numbers claimed; carrier diversity N/A.",
+                description="No phone numbers are claimed directly to this instance.",
                 evidence={"phone_number_count": 0},
             )
 
         # Count by country code.
         country_counts: dict = {}
         for num in numbers:
-            cc = num.get("PhoneNumberCountryCode", "UNKNOWN")
+            cc = num.get("PhoneNumberCountryCode")
+            if not cc:
+                continue
             country_counts[cc] = country_counts.get(cc, 0) + 1
 
         evidence = {
             "phone_number_count": len(numbers),
             "country_distribution": country_counts,
         }
+        unclassified_count = len(numbers) - sum(country_counts.values())
+        if unclassified_count:
+            evidence["unknown_country_count"] = unclassified_count
+            return self.create_finding(
+                status=CheckStatus.SKIPPED,
+                resource_id=instance.instance_id,
+                resource_type="ConnectInstance",
+                description="Some directly claimed phone numbers have no reported country code.",
+                evidence=evidence,
+            )
 
         if len(country_counts) == 1:
             only_country = next(iter(country_counts))
             return self.not_applicable(
                 context,
                 reason=(
-                    f"All {len(numbers)} phone number(s) on "
+                    f"All {len(numbers)} phone number(s) claimed directly to "
                     f"{instance.display_name} are claimed in a single country "
                     f"({only_country}). This is the expected shape for a "
                     "domestic-only operation, so there is nothing to fix by "
@@ -1685,7 +1675,7 @@ class CarrierDiversityCheck(BaseCheck):
             resource_id=instance.instance_id,
             resource_type="ConnectInstance",
             description=(
-                f"Phone numbers on {instance.display_name} span "
+                f"Phone numbers claimed directly to {instance.display_name} span "
                 f"{len(country_counts)} countries "
                 f"({', '.join(sorted(country_counts))}). This provides local "
                 "number presence where those countries are intentionally served; "
@@ -1727,7 +1717,7 @@ class HardcodedRoutingCheck(BaseCheck):
         customer_flows = [f for f in instance.contact_flows if not is_default_sample_flow(f)]
 
         for flow in customer_flows:
-            graph = _parse_flow(flow)
+            graph = parse_flow(flow)
             if not graph:
                 skipped_flows.append({"flow": flow.name, "flow_id": flow.id})
                 continue
@@ -1736,7 +1726,8 @@ class HardcodedRoutingCheck(BaseCheck):
                     continue
                 params = action.parameters or {}
                 dest = (
-                    params.get("PhoneNumber")
+                    params.get("ThirdPartyPhoneNumber")
+                    or params.get("PhoneNumber")
                     or params.get("QueueId")
                     or params.get("ContactFlowId")
                     or (params.get("Endpoint", {}) or {}).get("Address")
@@ -1749,7 +1740,9 @@ class HardcodedRoutingCheck(BaseCheck):
                             "action_id": action.action_id,
                             "action_type": action.action_type,
                             "hardcoded_value": (
-                                _mask_phone(dest) if "Phone" in action.action_type else dest[:60]
+                                _mask_phone(dest)
+                                if action.action_type in PHONE_TRANSFER_ACTION_TYPES
+                                else dest[:60]
                             ),
                         }
                     )
@@ -1812,31 +1805,6 @@ class HardcodedRoutingCheck(BaseCheck):
         )
 
 
-def _static_lambda_reference(parameters: Dict[str, Any]) -> Optional[str]:
-    """Resolve a static Lambda ARN or name from supported Connect export shapes."""
-    value: Any = None
-    for name in ("FunctionArn", "LambdaFunctionARN"):
-        if name in parameters:
-            value = parameters[name]
-            break
-
-    while isinstance(value, dict):
-        if "Value" in value:
-            value = value["Value"]
-            continue
-        if "StaticValue" in value:
-            value = value["StaticValue"]
-            continue
-        return None
-
-    if not isinstance(value, str) or not value.strip():
-        return None
-    reference = value.strip()
-    if reference.startswith("$.") or reference.startswith("$["):
-        return None
-    return reference
-
-
 class LambdaDependencyRiskCheck(BaseCheck):
     """Find reachable Lambda call sites without an error fallback."""
 
@@ -1874,13 +1842,13 @@ class LambdaDependencyRiskCheck(BaseCheck):
                     {"flow": flow.name, "flow_id": flow.id, "reason": "flow content unavailable"}
                 )
                 continue
-            graph = _parse_flow(flow)
+            graph = parse_flow(flow)
             if graph is None:
                 skipped_flows.append(
                     {"flow": flow.name, "flow_id": flow.id, "reason": "flow content parse failed"}
                 )
                 continue
-            if graph.actions and graph.entry_point_id not in graph.actions:
+            if graph.entry_point_id not in graph.actions:
                 skipped_flows.append(
                     {
                         "flow": flow.name,
@@ -1917,7 +1885,7 @@ class LambdaDependencyRiskCheck(BaseCheck):
                         transition.target_action_id for transition in action.error_transitions
                     ),
                 }
-                reference = _static_lambda_reference(action.parameters or {})
+                reference = static_lambda_reference(action.parameters or {})
                 key = (flow.id, action.action_id, reference or "<unresolved>")
                 if key in seen_call_sites:
                     continue

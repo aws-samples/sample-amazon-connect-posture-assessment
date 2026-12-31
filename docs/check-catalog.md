@@ -18,11 +18,13 @@ appear in that output and use the same filters as BaseCheck controls.
 `CheckStatus` describes what happened when the executor ran:
 
 - **Pass**: evaluation completed and did not find the control's root condition.
-- **Fail**: evaluation completed and found the root condition.
+- **Fail**: the available evidence establishes the root condition or flags a
+  candidate for review, depending on disposition.
 - **Not Applicable**: evaluation completed, but the control did not apply to the
   instance. This result is excluded from the scored-control denominator.
 - **Skipped**: evaluation could not complete because evidence, permission, or a
-  stable resource state was unavailable. Partial evidence is retained.
+  stable resource state was unavailable, or measurement is outside the
+  assessment. Partial evidence and any guidance are retained.
 - **Error**: an unexpected execution failure occurred. Treat this as an
   unevaluated result and investigate the error.
 
@@ -77,6 +79,14 @@ This evidence contract distinguishes measured proof from review candidates and
 inventory. A `Fail` on a manual-review record remains a candidate for human
 validation. A `Pass` on an informational record means inventory completed.
 
+When flow content is unavailable or unparseable, the Lambda fallback, external
+transfer, sensitive attribute, voice prompt PII, excessive agency, and loop
+checks skip the result unless they found a matching condition in a readable
+flow. For excessive agency, the matching condition comes from the policies of
+a Lambda referenced by a readable flow. The returning-caller review skips
+whenever flow parsing is incomplete and reports how many readable flows
+contained a hint.
+
 ## Unified catalog
 
 ### Security — 23 controls
@@ -123,6 +133,21 @@ finding identifies the Connect instance instead.
 and every storage-type read completes. A failed read or a Kinesis Data Streams or Firehose destination (whose
 encryption is not inspected) returns SKIPPED; an observed unencrypted destination returns
 FAIL. If no storage configuration is returned, the control is not applicable.
+
+Excessive Agency and Lambda Error Routing Completeness use the same parser for
+static Lambda references. It accepts the `LambdaFunctionARN` and `FunctionArn`
+fields, including nested `Value` and `StaticValue` wrappers. Excessive Agency
+reports call sites with missing, malformed, or runtime-selected targets as
+incomplete inspection. It returns `SKIPPED` when those call sites remain
+unresolved and the inspected policies contain no selected high-risk Allow
+actions. A high-risk Allow action in an inspected policy still returns `FAIL`.
+
+`sec-toll-fraud-001` identifies authored external phone destinations that use
+JSONPath, including references nested inside `Value` or `StaticValue`
+objects. Matches yield a manual-review `FAIL` and survive gaps in flow or
+destination coverage. With no match, unreadable flows or unresolved
+destinations yield `SKIPPED`. Reviewers trace each matched value through
+reachable routes to establish whether an approved-number allowlist is enforced.
 
 ### Telephony toll-fraud controls
 
@@ -172,7 +197,8 @@ the sign-in itself. All four are read-only Manual Review records.
   Organizations management account are not visible from a member account, and
   the evidence is read once per account per run. Both services are
   partition-global; in AWS GovCloud (US), where neither exists, the control is
-  SKIPPED.
+  SKIPPED. See [AWS partition support](user-guide.md#aws-partition-support) for
+  the assessment's release scope.
 
 `sec-federation-001` returns PASS for SAML federation, where MFA is centrally
 enforceable and auditable at the IdP. `EXISTING_DIRECTORY` and `CONNECT_MANAGED`
@@ -203,13 +229,27 @@ which made a Connect-managed instance with no MFA anywhere read as reassurance.
 | `res-acgr-failover-test-001` | ACGR Failover Testing Evidence | High | Control | BaseCheck |
 | `res-acgr-numbers-001` | ACGR Phone Number Binding | High | Manual Review | BaseCheck |
 | `res-cloudwatch-001` | CloudWatch Alarm Coverage | High | Control | BaseCheck |
-| `res-carrier-diversity-001` | Phone Number Carrier Diversity | Medium | Informational | BaseCheck |
+| `res-carrier-diversity-001` | Phone Number Country Inventory | Medium | Informational | BaseCheck |
 | `res-hardcoded-routing-001` | Hardcoded Routing Configuration | Low | Informational | BaseCheck |
 | `res-lambda-dependency-001` | Lambda Error Routing Completeness | Medium | Control | BaseCheck |
 | `res-acxd-error-routing-001` | Agentic CX Error and Idle-Timeout Routing | High | Control | BaseCheck |
 | `res-flow-errors-001` | Non-Lambda Error Routing Completeness | High | Control | BaseCheck |
 | `res-flow-loops-001` | Contact Flow Loop Detection | Medium | Control | BaseCheck |
 | `journey-res-001` | Dead-End Caller Path | High | Control | Journey |
+
+Configuration quota utilization compares standard queues with the named
+instance queue quota. It treats `Flows per instance` and `Contact flows per
+instance` as names for the same quota and applies any instance-specific limit.
+It reports headroom only for measured resources. If any count is incomplete,
+it returns `SKIPPED` when the measured resources have headroom and `FAIL`
+when a measured resource reaches the warning threshold.
+Unexpected user or phone-number count failures produce an `ERROR` finding
+with the AWS error code when available. An access denial leaves the affected
+count unmeasured.
+Phone number utilization requires a complete instance listing and confirmation
+that no traffic distribution groups are involved. The ACGR binding review and
+directly claimed number country inventory report `SKIPPED` when their phone
+number lists are incomplete.
 
 ### Cost Optimization — 16 controls
 
@@ -237,13 +277,37 @@ checks share a paginated `connect:SearchUsers` inventory per instance. The
 checks use user counts and routing-profile assignments and report aggregate
 evidence. They are skipped if the user inventory cannot be read completely.
 
+Queue Callback Availability Review records any callback gaps found in readable
+flows with a valid start action. Without a detected gap, unreadable flow content
+or a missing or invalid start action yields `SKIPPED`. A complete review with
+no reachable queue transfers yields `NOT_APPLICABLE`.
+
+IVR-to-Agent Data Continuity records how many flows could be analyzed. It
+reports candidates found in readable flows with a valid start action. If any
+flow is unreadable or lacks a valid start action and no candidate was found,
+the result is `SKIPPED`.
+
+`cost-occupancy-001` and `cost-acw-001` return informational `SKIPPED`
+outcomes because the assessment leaves these measurements to a separate
+historical review. The guidance points to Occupancy (`AGENT_OCCUPANCY`) and
+Average after contact work time (`AVG_AFTER_CONTACT_WORK_TIME`). Both
+executors produce the guidance locally. [Amazon Connect metric definitions](https://docs.aws.amazon.com/connect/latest/adminguide/metrics-definitions.html)
+
+The CloudWatch usage check uses 30 days of voice concurrency. A zero peak or
+missing datapoints triggers manual review of activity across all channels. The
+phone-number and hours-of-operation inventories follow pagination. The phone
+inventory covers numbers claimed directly to the instance. Its 30-day holding
+cost reference covers only U.S. DID numbers at the published US West (Oregon)
+rate. Traffic distribution group numbers and actual charges require separate
+reconciliation. [Amazon Connect Customer pricing](https://aws.amazon.com/products/connect/customer/pricing/appendix/#Global_Telephony)
+
 ### Operational Excellence — 8 controls
 
 | Control ID | Name | Severity | Disposition | Executor |
 |---|---|---|---|---|
 | `ops-logging-001` | Contact Flow Logging | High | Control | BaseCheck |
 | `ops-early-media-001` | Early Media for Outbound Calls | Low | Manual Review | BaseCheck |
-| `ops-auto-resolve-001` | SSML Voice Locale Fallback (`AUTO_RESOLVE_BEST_VOICES`) | Low | Informational | BaseCheck |
+| `ops-auto-resolve-001` | Best Available Text-to-Speech Voice | Low | Informational | BaseCheck |
 | `ai-ops-kb-sync-001` | Connect AI Agents Knowledge Base Lifecycle and Ingestion Health | Medium | Control | BaseCheck |
 | `ai-ops-bedrock-logging-001` | Bedrock Model Invocation Logging | Medium | Control | BaseCheck |
 | `ops-acxd-handoff-001` | Agentic CX Handoff Inventory | Low | Informational | BaseCheck |
@@ -373,12 +437,32 @@ they are catalog records rather than a second findings model:
 The journey pipeline discovers entry points on every channel (voice, SMS,
 WhatsApp, and inbound email flow associations, plus flows observed starting
 contacts through `GetMetricDataV2`), builds an instance-wide
-flow graph, and performs bounded static path enumeration with a maximum depth of
-50, 200 paths per entry point, and 5,000 paths per instance. Path-local cycle
+flow graph, and performs bounded static path enumeration. Topology and path
+construction resolve static `ContactFlowId` values supplied as bare IDs or
+Connect contact flow ARNs against the same parsed inventory. Enumeration defaults
+to a maximum depth of 50 and 200 paths per entry point, with a fixed cap of
+5,000 paths per instance. Path-local cycle
 edges are pruned, while the separate iterative structural closure still reaches
 every statically resolvable node. A depth, path, or step cap, dynamic target, or
-unresolved flow reference marks enumeration incomplete. These limits prevent an
-exhaustive-runtime claim: a known structural defect can still fail, while clean
+unresolved flow reference marks enumeration incomplete. A successful queue
+transfer ends the path, while configured at-capacity and error branches are
+followed. Successful `CreateCallbackContact` continues through its authored
+next action, or records a callback outcome when the flow supplies no
+`NextAction`. Error branches are still traversed. A configured success target
+that is missing from the graph marks journey coverage incomplete. External
+phone transfers follow configured failure routes and continue
+after the remote party disconnects when **Resume flow after disconnect** is enabled.
+A resumable voice transfer also has an external-transfer outcome for callers
+who hang up before the flow resumes.
+When `TransferParticipantToThirdParty` omits `ContinueFlowExecution`, an
+authored default transition (`NextAction`) indicates resume mode. An omitted
+setting with no default transition means the transfer ends the flow. A resumable
+transfer with no readable default continuation marks journey coverage incomplete.
+The model classifies `EndFlowExecution` as a disconnect. The actual contact
+outcome can depend on runtime state.
+Connect flow modules are outside the fetched contact-flow inventory and
+remain unresolved. These limits prevent an exhaustive-runtime claim: a known
+structural defect can still fail, while clean
 but incomplete evidence is not treated as proof that every possible route is
 safe. The pipeline emits one aggregate outcome for each selected Journey-backed
 control. `--skip-flow-analysis` excludes all controls that require flow analysis,

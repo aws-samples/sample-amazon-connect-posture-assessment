@@ -19,7 +19,7 @@ from .models import CHANNELS, JourneyMapResult, JourneyNode, JourneyPath, Journe
 
 logger = logging.getLogger("journey.scorer")
 
-_CALLBACK_ACTIONS = {"CreateCallback", "SetCallbackNumber", "OfferCallback"}
+_CALLBACK_ACTIONS = {"CreateCallback", "OfferCallback"}
 _RETURNING_HINTS = ("returning", "previous", "history", "repeat", "last_call", "crm")
 
 
@@ -106,7 +106,10 @@ def score_journeys(journeys: List[JourneyPath], config: Dict[str, Any]) -> Dict[
 def _score_single_path(path: JourneyPath) -> JourneyScore:
     """Score a single journey path with its channel's rules."""
     rules = rules_for(path.entry_channel)
-    score = JourneyScore(channel=path.entry_channel)
+    score = JourneyScore(
+        channel=path.entry_channel,
+        has_callback_offering=path.terminal_type == "callback",
+    )
 
     for i, node in enumerate(path.nodes):
         # Security: authentication. Besides the keyword indicators, any
@@ -125,7 +128,11 @@ def _score_single_path(path: JourneyPath) -> JourneyScore:
             score.self_service_actions.append(node.action_id)
 
         # Callback
-        if node.action_type in _CALLBACK_ACTIONS:
+        if node.action_type in _CALLBACK_ACTIONS or (
+            node.callback_successor
+            and i + 1 < len(path.nodes)
+            and path.nodes[i + 1].key == node.callback_successor
+        ):
             score.has_callback_offering = True
 
         # Personalization

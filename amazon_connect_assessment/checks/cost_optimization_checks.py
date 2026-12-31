@@ -20,6 +20,33 @@ def _flow_inventory_enabled(context: CheckContext) -> bool:
     )
 
 
+def _skipped_for_incomplete_configuration(
+    check: BaseCheck, context: CheckContext
+) -> Finding | None:
+    instance = context.instance
+    incomplete = [
+        label
+        for label, unavailable in (
+            ("queues", instance.queue_inventory_incomplete),
+            ("routing profiles", instance.routing_profile_inventory_incomplete),
+            ("security profiles", instance.security_profile_inventory_incomplete),
+            ("contact flows", instance.contact_flow_inventory_incomplete),
+        )
+        if unavailable
+    ]
+    if not incomplete:
+        return None
+    return check.create_finding(
+        status=CheckStatus.SKIPPED,
+        resource_id=instance.instance_id,
+        resource_type="ConnectInstance",
+        description=f"Skipped: discovery was incomplete for {', '.join(incomplete)}.",
+        remediation="Review the reported discovery errors and rerun the assessment.",
+        evidence={"evidence_complete": False, "incomplete_inventories": incomplete},
+        context=context,
+    )
+
+
 class UnusedResourcesCheck(BaseCheck):
     """
     Check for unused resources that may be incurring unnecessary costs.
@@ -62,6 +89,8 @@ class UnusedResourcesCheck(BaseCheck):
         """
         instance = context.instance
         if skipped := self.skipped_for_incomplete_user_inventory(context):
+            return skipped
+        if skipped := _skipped_for_incomplete_configuration(self, context):
             return skipped
         assignments = instance.user_routing_profile_ids
         user_count = len(assignments)
@@ -208,7 +237,7 @@ class OversizedConfigurationCheck(BaseCheck):
                 "cost-savings estimate — worth a look for maintainability, "
                 "not because it's adding to your bill."
             ),
-            remediation_template="Right-size your Connect configuration for administrative clarity: 1) Consolidate security profiles with overlapping permissions, 2) Consolidate routing profiles with similar configurations, 3) Review queue necessity relative to routing profiles, 4) Review whether all users are necessary given the queue count. None of this reduces your Amazon Connect bill directly (there is no per-resource charge for these) — it reduces administrative overhead.",
+            remediation_template="Right-size your Connect configuration for administrative clarity: 1) Consolidate security profiles with overlapping permissions, 2) Consolidate routing profiles with similar configurations, 3) Review queue necessity relative to routing profiles. None of this reduces your Amazon Connect bill directly (there is no per-resource charge for these) — it reduces administrative overhead.",
         )
 
     def execute(self, context: CheckContext) -> Finding:
@@ -223,6 +252,8 @@ class OversizedConfigurationCheck(BaseCheck):
         """
         instance = context.instance
         if skipped := self.skipped_for_incomplete_user_inventory(context):
+            return skipped
+        if skipped := _skipped_for_incomplete_configuration(self, context):
             return skipped
         user_count = len(instance.user_routing_profile_ids)
 
@@ -295,14 +326,10 @@ class OversizedConfigurationCheck(BaseCheck):
                 user_count + len(instance.queues) + len(instance.routing_profiles)
             )
 
-            # Check for minimal configurations that might indicate over-provisioning
-            if user_count > 10 and len(instance.queues) == 1:
-                oversizing_issues.append(
-                    "Many users configured with only one queue - may indicate over-provisioning"
-                )
-                optimization_recommendations.append(
-                    "Review if all users are necessary or if additional queues are needed"
-                )
+            # NOTE: a prior "more than 10 users with only one queue" rule was
+            # removed. Many agents sharing one queue is a normal design, and
+            # the rule could never fire while queue discovery counted one
+            # AGENT queue per user; STANDARD-only discovery exposed it.
 
             evidence["oversizing_issues_count"] = len(oversizing_issues)
             evidence["optimization_recommendations"] = optimization_recommendations
@@ -361,8 +388,8 @@ class InefficientResourceAllocationCheck(BaseCheck):
             name="Inefficient Resource Allocation Check",
             pillar=Pillar.COST_OPTIMIZATION,
             severity=Severity.MEDIUM,
-            description="Identifies inefficient resource allocation patterns including unbalanced queue distributions, suboptimal routing configurations, and resource allocation mismatches",
-            remediation_template="Optimize resource allocation: 1) Balance queue distributions across routing profiles, 2) Ensure users have appropriate routing profile assignments, 3) Review contact flow efficiency and eliminate redundant steps, 4) Optimize integration usage to reduce API calls, 5) Implement proper resource tagging for cost tracking and allocation.",
+            description="Identifies resource allocation gaps: users without a routing profile, routing profiles assigned to no users, and instances with no contact flows",
+            remediation_template="Close resource allocation gaps: 1) Assign a routing profile to every active user, 2) Remove routing profiles assigned to no users, or assign them where they are needed, 3) Create contact flows for instances that have components configured but no flows, 4) Implement proper resource tagging for cost tracking and allocation.",
         )
 
     def execute(self, context: CheckContext) -> Finding:
@@ -377,6 +404,8 @@ class InefficientResourceAllocationCheck(BaseCheck):
         """
         instance = context.instance
         if skipped := self.skipped_for_incomplete_user_inventory(context):
+            return skipped
+        if skipped := _skipped_for_incomplete_configuration(self, context):
             return skipped
         assignments = instance.user_routing_profile_ids
         user_count = len(assignments)
@@ -393,25 +422,18 @@ class InefficientResourceAllocationCheck(BaseCheck):
             inefficiency_issues = []
             optimization_recommendations = []
 
-            # Check for unbalanced user-to-queue ratios
+            # NOTE: a prior version of this check failed instances with more
+            # than 10 users per queue ("may cause bottlenecks") or fewer than
+            # 0.5 ("may indicate over-provisioning"). Neither threshold had a
+            # defensible basis: queue load depends on contact volume and
+            # staffing, not headcount per queue, and skills-based designs
+            # legitimately run many agents on few queues or few agents across
+            # many queues. The bands only looked quiet because queue discovery
+            # used to include one AGENT queue per user, pinning the ratio near
+            # 1; with STANDARD-only discovery they failed ordinary instances
+            # (25 agents on 2 queues). The ratio stays in evidence for context.
             if user_count > 0 and len(instance.queues) > 0:
-                user_queue_ratio = user_count / len(instance.queues)
-                evidence["user_to_queue_ratio"] = user_queue_ratio
-
-                if user_queue_ratio > 10:  # More than 10 users per queue
-                    inefficiency_issues.append(
-                        f"High user-to-queue ratio ({user_queue_ratio:.1f}) may cause bottlenecks"
-                    )
-                    optimization_recommendations.append(
-                        "Consider adding more queues to distribute load"
-                    )
-                elif user_queue_ratio < 0.5:  # Less than 1 user per 2 queues
-                    inefficiency_issues.append(
-                        f"Low user-to-queue ratio ({user_queue_ratio:.1f}) may indicate over-provisioning"
-                    )
-                    optimization_recommendations.append(
-                        "Consider consolidating queues or adding more users"
-                    )
+                evidence["user_to_queue_ratio"] = user_count / len(instance.queues)
 
             # Check for users without proper routing profile assignments
             users_with_routing = sum(bool(profile_id) for profile_id in assignments)
@@ -444,29 +466,27 @@ class InefficientResourceAllocationCheck(BaseCheck):
                         "Remove unused routing profiles or assign them to users"
                     )
 
-            # Check for integration efficiency
-            if len(instance.integrations) > 0:
-                evidence["integrations_count"] = len(instance.integrations)
-
-                # Group integrations by type
-                integration_types = {}
+            # NOTE: a prior version of this check failed any instance with
+            # more than three integrations of one type ("Multiple lex
+            # integrations may be inefficient"). That threshold had no
+            # defensible basis: Amazon Connect does not charge per associated
+            # Lambda function or Lex bot, and Lex V2 discovery records one
+            # integration per associated alias, so a single bot with prod,
+            # test, and dev aliases already approached the limit. Integration
+            # counts stay in evidence for context only and never change the
+            # verdict, so an incomplete integration inventory does not skip
+            # this check; it is flagged in evidence instead.
+            if instance.integrations:
+                integration_types: dict[str, int] = {}
                 for integration in instance.integrations:
-                    integration_type = integration.integration_type
-                    integration_types[integration_type] = (
-                        integration_types.get(integration_type, 0) + 1
+                    integration_types[integration.integration_type] = (
+                        integration_types.get(integration.integration_type, 0) + 1
                     )
-
+                evidence["integrations_count"] = len(instance.integrations)
                 evidence["integration_types"] = integration_types
-
-                # Check for excessive integrations of the same type
-                for integration_type, count in integration_types.items():
-                    if count > 3:  # More than 3 integrations of the same type
-                        inefficiency_issues.append(
-                            f"Multiple {integration_type} integrations ({count}) may be inefficient"
-                        )
-                        optimization_recommendations.append(
-                            f"Review and consolidate {integration_type} integrations"
-                        )
+            evidence[
+                "integration_inventory_complete"
+            ] = not instance.integration_inventory_incomplete
 
             # Check for component balance
             total_components = user_count + len(instance.queues) + len(instance.routing_profiles)
@@ -478,11 +498,11 @@ class InefficientResourceAllocationCheck(BaseCheck):
                     optimization_recommendations.append(
                         "Create contact flows to utilize configured components"
                     )
-                elif len(instance.contact_flows) > total_components * 2:
-                    inefficiency_issues.append(
-                        "Excessive contact flows relative to other components"
-                    )
-                    optimization_recommendations.append("Review and consolidate contact flows")
+                # NOTE: the former "excessive contact flows" rule (flows >
+                # 2 x users + queues + routing profiles) was removed for the
+                # reason given in OversizedConfigurationCheck: AWS recommends
+                # many small modular flows, so a high flow count is not a
+                # defect. Dropping AGENT queues also halved its threshold.
 
             evidence["inefficiency_issues_count"] = len(inefficiency_issues)
             evidence["optimization_recommendations"] = optimization_recommendations
